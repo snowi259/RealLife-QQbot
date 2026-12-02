@@ -4,7 +4,7 @@
 
 **轻量化的拟真 QQ 机器人框架，让 Bot 不仅能够回复消息，还拥有自己的情绪、作息和社交互动。**
 
-`Python` · `QQ Bot SDK` · `DeepSeek API` · `V2.2.0` · [MIT License](LICENSE)
+`Python` · `QQ Bot SDK` · `DeepSeek API` · `V1.0` · [MIT License](LICENSE)
 
 ## 项目简介
 
