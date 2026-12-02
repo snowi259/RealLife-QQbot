@@ -1,0 +1,1 @@
+"""QQbot application modules."""

@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+import asyncio
+from modules import runtime
+from modules import memory as shared_memory
+import time
+from modules.commands import CommandContext, command_router
+from modules.deepseek import _find_first_reply_for_same_turn, call_deepseek
+from modules.logger import _log_text, logger
+from modules.media import _image_text_marker, download_qq_images_as_data_urls
+from modules.prompts import IMAGE_ONLY_PROMPT
+from modules.settings import CONTEXT_HISTORY_LIMIT, CONTEXT_MEMORY_FILE
+
+from modules.qq.text import split_text
+
+class ChatMixin:
+    async def _process_chat_message(
+        self, session_key, context, user_text, chat_kind, send_reply,
+        remember_group=False, image_urls=None, message=None, life_prompt="",
+    ):
+        """统一入口：沿用原双 Bot 路由和共享回复锁；本进程收到新消息时淘汰自己的旧请求。"""
+        command_context = CommandContext(
+            runtime.BOT_NAME, chat_kind, context, session_key, message
+        )
+        # 已注册群指令可能同时被两个 Bot 的全量消息事件收到，只执行一次。
+        if remember_group and message is not None and command_router.is_registered(user_text):
+            group_id = getattr(message, "group_openid", "") or ""
+            message_id = getattr(message, "id", None)
+            command_key = "{}:{}".format(group_id, message_id) if message_id else None
+            try:
+                claimed = await asyncio.to_thread(shared_memory.context_memory.claim_command_once, command_key)
+            except Exception:
+                logger.exception("群聊指令跨进程去重失败，已阻止执行以避免重复副作用 | context=%s", context)
+                return
+            if not claimed:
+                logger.info("同一条群聊指令已由另一个 Bot 处理，跳过重复执行 | bot=%s | context=%s", runtime.BOT_NAME, context)
+                return
+        if await command_router.dispatch(user_text, command_context, send_reply):
+            return
+
+        if not user_text and not image_urls and not remember_group:
+            await send_reply("主人你好喵！", 1, True)
+            return
+
+        group_message_id = getattr(message, "id", None) if remember_group and message is not None else None
+        if remember_group and group_message_id:
+            is_latest = self._is_latest_local_group_message(group_message_id)
+            if not is_latest:
+                logger.info("新消息已取代当前群聊请求，跳过旧请求 | bot=%s | context=%s | message_id=%s",
+                            runtime.BOT_NAME, context, group_message_id)
+                return
+
+        image_data_urls = []
+        if image_urls:
+            try:
+                # 沿用原有流程：在等待跨进程回复锁前完成附件读取。
+                image_data_urls = await asyncio.to_thread(download_qq_images_as_data_urls, image_urls)
+                logger.info("QQ %s图片读取成功 | context=%s | count=%s", chat_kind, context, len(image_data_urls))
+            except Exception as exc:
+                logger.warning("QQ %s图片读取失败 | context=%s | error=%s", chat_kind, context, str(exc)[:160])
+                try:
+                    await send_reply("这张图片暂时没法查看：{}。请重新发送喵~".format(str(exc)[:100]), 1, True)
+                except Exception:
+                    logger.exception("图片读取失败后向 QQ 发送提示失败 | context=%s", context)
+                return
+
+        if remember_group:
+            # 保留最初版本：两个独立 Bot 进程各自走原路由，共用同一把跨进程锁。
+            # 每个 Bot 用本进程最新 message.id 判断自己的旧请求；不跨应用比较两个 Bot 的 ID。
+            async with shared_memory.context_memory.lock_for(session_key):
+                reply_gate = getattr(self, "_shared_reply_gate", None)
+                if reply_gate is None:
+                    await self._process_chat_message_locked(
+                        session_key, context, user_text, chat_kind, send_reply,
+                        remember_group=True, image_data_urls=image_data_urls, life_prompt=life_prompt,
+                        group_message_id=group_message_id,
+                    )
+                else:
+                    wait_started = time.monotonic()
+                    while not reply_gate.acquire(False):
+                        await asyncio.sleep(0.05)
+                    try:
+                        logger.info(
+                            "已获得双 Bot 群聊回复协调锁 | bot=%s | context=%s | waited=%.2fs",
+                            runtime.BOT_NAME, context, time.monotonic() - wait_started,
+                        )
+                        await self._process_chat_message_locked(
+                            session_key, context, user_text, chat_kind, send_reply,
+                            remember_group=True, image_data_urls=image_data_urls, life_prompt=life_prompt,
+                            group_message_id=group_message_id,
+                        )
+                    finally:
+                        reply_gate.release()
+        else:
+            async with shared_memory.context_memory.lock_for():
+                await self._process_chat_message_locked(
+                    None, context, user_text, chat_kind, send_reply,
+                    remember_group=False, image_data_urls=image_data_urls, life_prompt=life_prompt,
+                )
+
+    async def _process_chat_message_locked(
+        self, session_key, context, user_text, chat_kind, send_reply,
+        remember_group, image_data_urls=None, life_prompt="", group_message_id=None,
+    ):
+        # 最新消息优先：本进程在等待回复锁期间若收到新消息，旧请求拿到锁后立即退出。
+        if remember_group and group_message_id:
+            try:
+                is_latest = self._is_latest_local_group_message(group_message_id)
+            except Exception:
+                logger.exception(
+                    "无法确认排队群消息是否最新，为避免发送过期回复而跳过 | bot=%s | context=%s | message_id=%s",
+                    runtime.BOT_NAME, context, group_message_id,
+                )
+                return
+            if not is_latest:
+                logger.info(
+                    "跳过已被新消息取代的排队请求 | bot=%s | context=%s | message_id=%s",
+                    runtime.BOT_NAME, context, group_message_id,
+                )
+                return
+
+        sent_count = 0
+        try:
+            if remember_group and not user_text and not image_data_urls:
+                # 无正文的 @ 消息也在共享回复锁内发送，避免两个 Bot 并发发送默认问候。
+                await send_reply("主人你好喵！", 1, True)
+                return
+            # 共享 JSON 只存文本，不存图片 URL / Base64。仅本轮 API 带图片。
+            image_count = len(image_data_urls or [])
+            memory_user_text = (
+                ("{} {}".format(_image_text_marker(image_count), user_text)).strip()
+                if image_count else user_text
+            )
+            request_user_text = (
+                ("{} {}".format(memory_user_text, IMAGE_ONLY_PROMPT if not user_text else "")).strip()
+                if image_count else user_text
+            )
+            paired_first_reply = None
+            if remember_group:
+                history = shared_memory.context_memory.get_history(session_key)
+                # 只有同一轮中“另一位 Bot 刚回答了相同提问”时，才启用接话指导。
+                paired_first_reply = _find_first_reply_for_same_turn(
+                    history, memory_user_text, runtime.BOT_NAME, CONTEXT_MEMORY_FILE,
+                    last_group_turn_at=shared_memory.context_memory.last_group_turn_at,
+                )
+                if paired_first_reply:
+                    logger.info(
+                        "检测到双人连续回复 | current=%s | previous=%s | context=%s",
+                        runtime.BOT_NAME, paired_first_reply["bot_name"], context,
+                    )
+                request_history = history + [{"role": "user", "content": request_user_text}]
+                logger.info(
+                    "全局共享上下文读取 | context=%s | previous_messages=%s | request_messages=%s | limit=%s | storage=%s",
+                    context, len(history), len(request_history), CONTEXT_HISTORY_LIMIT,
+                    str(CONTEXT_MEMORY_FILE),
+                )
+            else:
+                # 私聊无聊天历史；只发送本轮用户消息及本角色当前情感数值。
+                request_history = [{"role": "user", "content": request_user_text}]
+
+            try:
+                previous_score = await asyncio.to_thread(shared_memory.context_memory.read_score, runtime.BOT_NAME)
+            except (OSError, ValueError, TimeoutError):
+                # 不覆盖坏文件。正常台词继续工作，临时以数轴中点为参考。
+                logger.exception("情感文件读取失败，临时参考 0；原文件不会被覆盖 | context=%s", context)
+                previous_score = 0
+            answer, next_score = await asyncio.to_thread(
+                call_deepseek, request_user_text, context, request_history,
+                remember_group, image_data_urls, False, paired_first_reply, previous_score, life_prompt
+            )
+            # 生成期间若本进程收到主人新消息，丢弃旧结果，不保存情感分数/历史，也不发送过期回复。
+            if remember_group and group_message_id:
+                try:
+                    still_latest = self._is_latest_local_group_message(group_message_id)
+                except Exception:
+                    logger.exception(
+                        "生成后无法确认群消息是否仍为最新，为避免过期回复而丢弃 | bot=%s | context=%s",
+                        runtime.BOT_NAME, context,
+                    )
+                    return
+                if not still_latest:
+                    logger.info(
+                        "主人已发送新消息，丢弃尚未发送的旧回复 | bot=%s | context=%s | message_id=%s",
+                        runtime.BOT_NAME, context, group_message_id,
+                    )
+                    return
+
+            if next_score is not None:
+                try:
+                    await asyncio.to_thread(shared_memory.context_memory.write_score, runtime.BOT_NAME, next_score)
+                    logger.info("DeepSeek 情感数值已保存 | bot=%s | previous=%+d | current=%+d | context=%s",
+                                runtime.BOT_NAME, previous_score, next_score, context)
+                except (OSError, ValueError, TimeoutError):
+                    logger.exception("情感数值保存失败，将继续发送真实台词 | context=%s", context)
+            else:
+                logger.warning("本轮没有有效 DeepSeek 数值，保留上次分数，正常发送台词 | bot=%s | context=%s",
+                               runtime.BOT_NAME, context)
+            logger.info(
+                "AI 完整回复（%s） | context=%s | chars=%s | text=%s",
+                chat_kind, context, len(answer), _log_text(answer),
+            )
+
+            chunks = split_text(answer)
+            logger.info(
+                "%s回复分段完成 | context=%s | chunks=%s",
+                chat_kind, context, len(chunks),
+            )
+            for sequence, chunk in enumerate(chunks, start=1):
+                await send_reply(chunk, sequence, False)
+                sent_count += 1
+
+            # 只有群聊消息才追加到 messages，并且必须等本轮 QQ 消息发送成功。
+            if remember_group:
+                persisted = shared_memory.context_memory.add_turn(session_key, memory_user_text, answer, bot_name=runtime.BOT_NAME)
+                if persisted:
+                    logger.info(
+                        "全局记忆已持久化 | context=%s | total_stored_messages=%s | context_limit=%s | file=%s",
+                        context, shared_memory.context_memory.message_count(session_key),
+                        CONTEXT_HISTORY_LIMIT, str(CONTEXT_MEMORY_FILE),
+                    )
+                else:
+                    logger.warning(
+                        "群聊记忆仅保留在当前进程内，未能写入文件 | context=%s | file=%s",
+                        context, str(CONTEXT_MEMORY_FILE),
+                    )
+
+            logger.info(
+                "%s回复全部发送完成 | context=%s | sent_chunks=%s",
+                chat_kind, context, sent_count,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "处理 QQ %s消息失败 | context=%s | error_type=%s | error=%s",
+                chat_kind, context, type(exc).__name__, exc,
+            )
+            try:
+                await send_reply("处理失败：{}".format(str(exc)[:300]), sent_count + 1, True)
+            except Exception as send_exc:
+                logger.exception(
+                    "向 QQ %s发送错误提示失败 | context=%s | error_type=%s | error=%s",
+                    chat_kind, context, type(send_exc).__name__, send_exc,
+                )
+

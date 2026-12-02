@@ -1,0 +1,182 @@
+# -*- coding: utf-8 -*-
+from collections import OrderedDict
+import asyncio
+from modules.random_chat import build_time_context
+from modules.random_chat import load_random_chat_config
+from modules.random_chat import load_topic_pool
+import re
+from modules import runtime
+from modules import memory as shared_memory
+import time
+from modules.logger import logger
+from modules.qq.text import split_text
+from modules.settings import LIFE_TIMEZONE, RANDOM_CHAT_CONFIG_FILE, RANDOM_TOPIC_POOL_FILE
+
+def _stats_reply():
+    try:
+        score = shared_memory.context_memory.read_score(runtime.BOT_NAME)
+        return "情感数值：{:+d}".format(score) if score else "情感数值：0"
+    except (OSError, ValueError, TimeoutError):
+        logger.exception("情感数值读取失败 | bot=%s", runtime.BOT_NAME)
+        return "情感数值读取失败，请检查 group_context_memory.json。"
+
+
+# ============================================================
+# 8A. 文本指令系统（不依赖 QQ 平台命令注册）
+# ============================================================
+class CommandContext:
+    """指令运行上下文；未来新增指令可使用原始 QQ 消息及当前 Bot 身份。"""
+
+    def __init__(self, bot_name, chat_kind, request_context, session_key, message):
+        self.bot_name = bot_name
+        self.chat_kind = chat_kind
+        self.request_context = request_context
+        self.session_key = session_key
+        self.message = message
+
+
+class CommandRouter:
+    """负责注册、精确匹配及执行指令，不接管普通聊天流程。"""
+
+    def __init__(self):
+        self._commands = OrderedDict()
+
+    def register(self, name, description=""):
+        """装饰器：新增指令只需注册一个异步处理函数。"""
+        name = name.strip().lower()
+        if not re.fullmatch(r"/[^/\s]+", name):
+            raise ValueError("指令名必须以 / 开头且不能包含空格")
+        if name in self._commands:
+            raise ValueError("指令已注册：{}".format(name))
+
+        def decorator(handler):
+            if name in self._commands:
+                raise ValueError("指令已注册：{}".format(name))
+            self._commands[name] = {
+                "handler": handler,
+                "description": description,
+            }
+            return handler
+
+        return decorator
+
+    def menu(self):
+        return "\n".join(
+            ["【指令菜单】"] + [
+                "{}：{}".format(name, item["description"])
+                for name, item in self._commands.items()
+            ]
+        )
+
+    def is_registered(self, text):
+        """判断文本是否精确命中已注册指令；未知 /xxx 仍交给 DeepSeek。"""
+        if not isinstance(text, str):
+            return False
+        candidate = text.strip()
+        if not candidate.startswith("/"):
+            return False
+        name = candidate.split(maxsplit=1)[0].lower()
+        return name in self._commands
+
+    async def dispatch(self, text, ctx, send_reply):
+        """仅处理已注册指令，返回 True 表示消费消息；False 表示直接正常聊天。"""
+        if not isinstance(text, str):
+            return False
+        candidate = text.strip()
+        if not candidate.startswith("/"):
+            return False
+
+        parts = candidate.split(maxsplit=1)
+        name = parts[0].lower()
+        args = parts[1] if len(parts) > 1 else ""
+        item = self._commands.get(name)
+        if item is None:
+            # 不改写原文、不拦截未知指令，由调用方按原流程交给 DeepSeek。
+            return False
+
+        logger.info("命中文本指令 | bot=%s | command=%s | context=%s",
+                    ctx.bot_name, name, ctx.request_context)
+        try:
+            result = await item["handler"](ctx, args)
+            if not isinstance(result, str) or not result.strip():
+                raise ValueError("指令处理函数未返回有效文本")
+        except Exception:
+            # 已注册的指令即使处理失败，也不能落入 DeepSeek 聊天。
+            logger.exception("文本指令执行失败 | command=%s | context=%s",
+                             name, ctx.request_context)
+            result = "指令执行失败，请检查日志。"
+
+        try:
+            for sequence, chunk in enumerate(split_text(result), start=1):
+                await send_reply(chunk, sequence, True)
+        except Exception:
+            logger.exception("文本指令结果发送失败 | command=%s | context=%s",
+                             name, ctx.request_context)
+        return True
+
+
+# 指令注册区：在这里增加 @command_router.register(...) 即可扩展指令。
+# 每个处理函数接收 ctx（当前消息上下文）和 args（命令后的参数），返回结果文本。
+command_router = CommandRouter()
+
+
+@command_router.register("/stats", "查询当前猫娘情感数值")
+async def _command_stats(ctx, args):
+    if args:
+        return "用法：/stats"
+    # 沿用原有查询逻辑，仍然只显示当前 Bot 的情感数值。
+    return await asyncio.to_thread(_stats_reply)
+
+
+@command_router.register("/admin", "切换两个 Bot 的无条件执行模式")
+async def _command_admin(ctx, args):
+    if args:
+        return "用法：/admin"
+    enabled = await asyncio.to_thread(shared_memory.context_memory.toggle_admin_mode)
+    logger.info("双 Bot 无条件执行模式已切换 | by_bot=%s | enabled=%s | context=%s",
+                ctx.bot_name, enabled, ctx.request_context)
+    return "香子兰和巧克力的无条件执行模式：{}".format("已开启" if enabled else "已关闭")
+
+
+@command_router.register("/r", "立即触发当前时间的话题随机对话")
+async def _command_random_banter(ctx, args):
+    if args:
+        return "用法：/r"
+    if ctx.chat_kind != "群聊" or ctx.message is None or not getattr(ctx.message, "group_openid", None):
+        return "/r 仅支持在 QQ 群聊中使用。"
+
+    now = time.time()
+    try:
+        topic_pool = await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
+        topic_config = await asyncio.to_thread(load_random_chat_config, RANDOM_CHAT_CONFIG_FILE)
+        time_context = build_time_context(now, LIFE_TIMEZONE)
+        task = await asyncio.to_thread(
+            shared_memory.context_memory.maybe_start_banter,
+            now, 0.0, ctx.bot_name, topic_pool, topic_config, time_context, True,
+        )
+        if task:
+            logger.info(
+                "收到 /r，已立即启动手动自主聊天 | by_bot=%s | topic=%s | subtopic_id=%s | time=%s",
+                ctx.bot_name, task.get("topic_title"), task.get("topic_subtopic_id"),
+                time_context.get("formatted", ""),
+            )
+            return "已触发当前时间的随机对话喵！话题：{}。香子兰和巧克力马上开始～".format(
+                task.get("topic_title") or "今日随机话题"
+            )
+
+        snapshot = await asyncio.to_thread(shared_memory.context_memory.get_life_snapshot)
+        if snapshot.get("manual_banter_pending"):
+            if snapshot.get("banter", {}).get("active"):
+                return "收到喵！当前正在收尾的发言完成后，就会立即开始新的随机对话。"
+            return "收到喵！正在同步两只猫娘的群聊状态，随后就会立即开始随机对话。"
+        if snapshot.get("banter", {}).get("active"):
+            return "两只猫娘已经在自主聊天中了喵！"
+        for name in ("香子兰", "巧克力"):
+            bot = snapshot.get("bots", {}).get(name, {})
+            if bot.get("status") == "sleeping" and bot.get("sleep_kind") == "night":
+                return "现在是固定夜间休息时间，暂时不能启动自主对话喵。"
+        return "暂时没有可用的未重复话题，或另一只 Bot 尚未完成上线同步，请稍后再试喵。"
+    except Exception:
+        logger.exception("/r 手动触发随机对话失败 | bot=%s | context=%s", ctx.bot_name, ctx.request_context)
+        return "随机对话启动失败，请检查日志和话题配置。"
+

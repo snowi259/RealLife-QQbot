@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "message_count": {
+    "min": 3,
+    "max": 10,
+    "weights": {
+      "3": 4,
+      "4": 8,
+      "5": 22,
+      "6": 26,
+      "7": 22,
+      "8": 10,
+      "9": 5,
+      "10": 3
+    }
+  },
+  "dedup": {
+    "method": "subtopic_id",
+    "last_rounds": 8,
+    "cooldown_hours": 24,
+    "fallback": "skip_round"
+  },
+  "topic_weights": {
+    "owner_whisper": 12,
+    "daily": 15,
+    "activities": 14,
+    "games": 10,
+    "interaction": 12,
+    "companionship": 8,
+    "story": 12,
+    "fantasy": 7,
+    "environment": 5,
+    "owner_plans": 5
+  },
+  "subtopic_weights": {},
+  "time_adjustment": {
+    "enabled": true,
+    "min_multiplier": 0.7,
+    "max_multiplier": 1.5,
+    "matching_tag_multiplier": 1.15,
+    "slot_multipliers": {
+      "early_morning": {
+        "daily": 1.25,
+        "companionship": 1.1,
+        "owner_plans": 1.1,
+        "games": 0.9
+      },
+      "morning": {
+        "daily": 1.25,
+        "owner_whisper": 1.05,
+        "activities": 1.05,
+        "owner_plans": 1.05
+      },
+      "late_morning": {
+        "daily": 1.15,
+        "companionship": 1.1,
+        "activities": 1.05
+      },
+      "noon": {
+        "daily": 1.25,
+        "owner_whisper": 1.1,
+        "companionship": 1.05
+      },
+      "afternoon": {
+        "activities": 1.25,
+        "games": 1.15,
+        "interaction": 1.1
+      },
+      "evening": {
+        "interaction": 1.15,
+        "owner_whisper": 1.1,
+        "story": 1.1,
+        "owner_plans": 1.1
+      },
+      "night": {
+        "story": 1.2,
+        "companionship": 1.15,
+        "fantasy": 1.1,
+        "daily": 0.9
+      },
+      "late_night": {
+        "story": 1.25,
+        "fantasy": 1.2,
+        "companionship": 1.1,
+        "games": 0.85,
+        "activities": 0.85
+      }
+    }
+  },
+  "dialogue": {
+    "turn_mode": "natural",
+    "max_consecutive_same_speaker": 2
+  }
+}
