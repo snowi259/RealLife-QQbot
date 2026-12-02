@@ -1,66 +1,25 @@
-# RealLife-QQbot
+# QQbot V2.2.0 — Open Source Edition
 
-> This repository aims to implement a more realistic QQ bot using the most lightweight solution, including conversation, mood, and lifestyle, as well as interactions between bots.
+基于 Python、QQ 官方机器人 SDK（`qq-botpy`）和 DeepSeek 兼容 Chat Completions 接口的双 Bot 群聊机器人框架。两个 QQ 应用分别运行在独立进程中，共享群聊记忆、生活状态和自主聊天任务，通过跨进程锁协调回复与持久化。
 
-**轻量化的拟真 QQ 机器人框架，让 Bot 不仅能够回复消息，还拥有自己的情绪、作息和社交互动。**
+**本仓库是 V2.2.0 的开源模板版，不包含原版提示词、原版随机话题文案、真实账号凭据或历史聊天数据。** 所有预设模型指令均替换成用途说明。填写自己的提示词后才能获得预期的角色表现和情感输出；未填写也不改变程序的启动流程，但不能保证模型行为符合协议。内部角色标识仍为 `香子兰` / `巧克力`（代码键 `vanilla` / `chocola`），仅用于现有路由、状态和历史兼容，不提供原角色的人格设定。
 
-`Python` · `QQ Bot SDK` · `DeepSeek API` · `V1.0` · [MIT License](LICENSE)
+## 1. 功能
 
-## 项目简介
-
-RealLife-QQbot 尝试在尽量精简的技术架构下，为 QQ 机器人实现更加接近真实日常生活的行为。项目不只关注单次问答，而是将对话、情绪变化、生活状态和 Bot 之间的互动纳入同一套运行逻辑，让机器人具备持续的状态和相互关联的对话体验。
-
-项目基于 Python、QQ 官方机器人 SDK（`qq-botpy`）及 DeepSeek 兼容的 Chat Completions 接口。当前实现使用两个独立的 QQ 机器人应用，分别运行于独立进程，通过本地 JSON 文件共享群聊记忆及生活状态。无需额外部署数据库、消息队列或 Web 服务；模型推理由外部 API 完成。
-
-**关于开源版本：** 本仓库公开机器人框架及其运行机制，不公开原版人格设定、模型提示词和随机话题文案，也不包含真实账号凭据或历史聊天数据。所有预设提示词均替换为用途说明，需要使用者自行填写。代码中的 `vanilla` / `chocola` 及 `香子兰` / `巧克力` 是当前版本保留的内部角色标识，用于路由、状态和旧版数据兼容，并不代表本仓库提供了对应角色的人格设定。
-
-## 目录
-
-- [1. 核心功能](#1-核心功能)
-- [2. 项目结构](#2-项目结构)
-- [3. 快速开始](#3-快速开始)
-- [4. 自定义提示词与模型协议](#4-自定义提示词与模型协议)
-- [5. 群聊、私聊及命令](#5-群聊私聊及命令)
-- [6. 随机对话与作息配置](#6-随机对话与作息配置)
-- [7. 数据、隐私与部署边界](#7-数据隐私与部署边界)
-- [8. 故障排查](#8-故障排查)
-- [9. 许可与贡献](#9-许可与贡献)
-
-## 1. 核心功能
-
-| 功能 | 实现方式 |
-| --- | --- |
-| 自然对话（Conversation） | 支持群聊 @、公屏文字、开头点名和 C2C 私聊；可引用共享群聊上下文，支持符合接口要求的视觉模型处理图片。 |
-| 情绪系统（Mood） | 两个 Bot 分别维护 -100 至 100 的情感数值，由模型输出情感标签；具备数值校验、缺失分数补取机制。 |
-| 生活模拟（Lifestyle） | 模拟夜间睡眠、白天随机小睡、自然醒来及被群成员唤醒，生活状态影响回复与自主聊天。 |
-| 双 Bot 互动（Bot Interaction） | 两个独立角色共享群聊记忆，能够相互接话，并在满足条件时自主开启多轮对话。 |
-| 随机话题（Random Topics） | 10 个分类、100 个可自定义子话题，支持时段权重、近期去重、话题冷却及自然发言序列。 |
-| 轻量化架构（Lightweight Architecture） | 两个直接依赖、Python 多进程与异步调度、本地 JSON 持久化、跨进程文件锁及模块化代码。 |
-
-### 1.1 双 Bot 协作机制
-
-两个 QQ 应用分别使用独立的 App ID、App Secret 和模型 API Key，由父进程统一管理；任一子进程异常退出时会停止另一进程。两个 Bot 拥有独立的情感状态，并共享群聊历史、生活状态及自主聊天任务。
-
-```mermaid
-flowchart TD
-    M[QQ 群聊 / 私聊] <--> A[Bot A 子进程]
-    M <--> B[Bot B 子进程]
-    P[main.py / 父进程] --> A
-    P --> B
-    A <--> D[共享 JSON 状态与记忆]
-    B <--> D
-    A <--> L[模型 API]
-    B <--> L
-```
-
-群聊回复可依据另一 Bot 的实际发言进行接话，新真人消息可淘汰旧排队请求。自主聊天区分连续同一角色发言与切换角色发言，避免将本角色上一句错误归属给另一角色。机器人群消息过滤、事件去重、多人对白检测与重试、共享文件原子写入和跨进程锁共同支持协作流程。
-
-私聊不读取或写入共享群聊历史，但会更新当前 Bot 的情感状态。图片输入仅在对应消息处理路径及模型支持时可用。程序另提供 `/stats`、`/admin`、`/r` 命令以及旧版记忆迁移功能。
+- 双 QQ Bot 独立登录、独立模型 API Key，父进程统一管理；任一子进程异常退出时停止另一进程。
+- 支持 QQ 群聊 @、全量群消息、开头点名及 C2C 私聊；过滤机器人群消息并对重复事件去重。
+- 两个 Bot 共用一份群聊历史，独立情感分数；私聊不读取或追加群聊历史，但更新当前 Bot 的情感状态。
+- 同一问题由两 Bot 回复时提供接话上下文；新真人消息可淘汰旧排队请求。
+- 支持图片附件下载与视觉输入（服务端必须支持 `image_url`）；普通无 @ 公屏模式只读取文字，不下载附件。
+- 模型情感数轴、隐藏分数标签解析、缺失分数补取、多人对白检测与重试。
+- 夜间睡眠、白天随机小睡、点名/@ 唤醒、自动自主聊天与 `/r` 手动触发。
+- 10 类、100 个子话题模板，按时间加权、话题冷却、近期去重、自然发言顺序；连续同一 Bot 发言和切换 Bot 使用不同提示词分支。
+- 共享 JSON 原子写入与跨进程文件锁、旧版记忆迁移、文本命令注册器、日志及 QQ SDK 兼容层。
 
 ## 2. 项目结构
 
 ```text
-RealLife-QQbot/
+QQbot_V2.2.0_OpenSource/
 ├── main.py                         # 启动入口
 ├── .env.example                    # 环境变量模板
 ├── .gitignore                      # 防止提交凭据及本地数据
@@ -119,14 +78,7 @@ RealLife-QQbot/
 
 ### 3.2 安装依赖
 
-从 GitHub 克隆仓库（若仓库尚未公开，需拥有访问权限），或下载并解压发行包：
-
-```bash
-git clone https://github.com/snowi259/RealLife-QQbot.git
-cd RealLife-QQbot
-```
-
-以下命令均在包含 `main.py` 的项目根目录中执行。
+解压后进入含 `main.py` 的目录。
 
 Linux/macOS：
 
@@ -145,7 +97,7 @@ py -3 -m venv .venv
 Copy-Item .env.example .env
 ```
 
-依赖仅为 `qq-botpy`（导入名 `botpy`）和 `requests`，其传递依赖由 pip 安装；其余模块来自 Python 标准库。项目暂未锁定依赖版本，部署成功后可用 `python -m pip freeze` 记录自己的版本。
+依赖仅为 `qq-botpy`（导入名 `botpy`）和 `requests`，其传递依赖由 pip 安装；其余模块来自 Python 标准库。原压缩包未提供锁定版本，因此这里不虚构已验证的版本号，部署成功后可用 `python -m pip freeze` 记录自己的版本。
 
 ### 3.3 配置环境变量
 
@@ -162,7 +114,7 @@ Copy-Item .env.example .env
 | `VANILLA_GROUP_OPENID` | 空，可选 | Bot A 的主动群发目标 OpenID |
 | `CHOCOLA_GROUP_OPENID` | 空，可选 | Bot B 的主动群发目标 OpenID |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | API 基址；自动追加 `/chat/completions`，已包含则不重复追加 |
-| `MODEL` | `deepseek-flash` | 当前代码默认模型名，按服务实际支持修改 |
+| `MODEL` | `deepseek-flash` | 原版默认模型名，按服务实际支持修改 |
 | `ENABLE_THINKING` | `false` | `1/true/yes/on` 表示启用思考模式，其他值关闭 |
 | `CONTEXT_HISTORY_LIMIT` | `20` | 发给模型的最近历史消息条数，最小 2 |
 | `CONTEXT_MEMORY_FILE` | `data/group_context_memory.json` | 共享记忆路径，相对路径以项目根目录解析 |
@@ -311,14 +263,6 @@ Windows 如果没有激活虚拟环境，使用：
 
 ## 9. 许可与贡献
 
-### License
-
-RealLife-QQbot 源代码采用 [MIT License](LICENSE)，允许使用、修改、分发和商业使用，保留版权声明与许可文本即可。第三方 SDK、服务条款、角色名称及相关知识产权不因本项目的 MIT 许可而获得授权。完整许可条款及版权声明见仓库根目录的 `LICENSE` 文件。
-
-### Contributing
+本项目源代码采用 [MIT License](LICENSE)，允许使用、修改、分发和商业使用，保留版权声明与许可文本即可。第三方 SDK、服务条款、角色名称及相关知识产权不因本项目的 MIT 许可而获得授权。维护者应确认对拟发布代码拥有授权，并在正式发布前核实 `LICENSE` 中的版权主体。
 
 欢迎通过 Issue 和 Pull Request 提交缺陷修复、模块改进及文档完善。请勿提交真实密钥、私人提示词、用户对话或运行数据。报告问题时请提供已脱敏的错误信息、Python/依赖版本和最小复现步骤。
-
----
-
-RealLife-QQbot — Conversation, Mood, Lifestyle & Bot Interaction.
