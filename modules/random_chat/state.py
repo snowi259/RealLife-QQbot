@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from datetime import datetime
 from modules.random_chat import build_speaker_sequence
 from modules.random_chat import choose_message_count
 from modules.random_chat import force_wake_nap
@@ -8,6 +9,7 @@ import time
 import uuid
 from modules.file_lock import _CrossProcessFileLock
 from modules.life.state import _clear_banter_state, _life_timestamp
+from modules.settings import LIFE_BANTER_START_HOUR, LIFE_BEDTIME_HOUR, LIFE_TIMEZONE
 from modules.settings import LIFE_BANTER_CHANCE_PER_MINUTE, LIFE_BANTER_CLAIM_LEASE_SECONDS, LIFE_BANTER_COOLDOWN_MAX_SECONDS, LIFE_BANTER_COOLDOWN_MIN_SECONDS, LIFE_BANTER_MAX_RETRIES, LIFE_BANTER_TURN_MAX_SECONDS, LIFE_BANTER_TURN_MIN_SECONDS, LIFE_NAP_AWAKE_MAX_MINUTES, LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_OWNER_AWAY_SECONDS, LIFE_SCHEDULER_INTERVAL_SECONDS
 
 class BanterStateMixin:
@@ -20,6 +22,9 @@ class BanterStateMixin:
         若已有一条台词正在认领，则排队到该台词结束后启动。固定夜间睡眠仍受保护。
         """
         now = _life_timestamp(now or time.time())
+        # 仅限制自动启动；/r 仍走原有固定夜间睡眠保护。
+        if not force and not (LIFE_BANTER_START_HOUR <= datetime.fromtimestamp(now, LIFE_TIMEZONE).hour < LIFE_BEDTIME_HOUR):
+            return None
         with _CrossProcessFileLock(self.storage_path):
             if not self._reload_locked():
                 return None
@@ -148,7 +153,7 @@ class BanterStateMixin:
                 return None
             if self.logger:
                 self.logger.info(
-                    "已启动 V2.1 双猫自主闲聊 | first=%s | messages=%s | topic=%s | subtopic_id=%s",
+                    "已启动 RealLife-QQbot 1.0-hotfix 自主闲聊 | first=%s | messages=%s | topic=%s | subtopic_id=%s",
                     banter["next_bot"], message_count, banter["topic_title"], banter["topic_subtopic_id"],
                 )
             return dict(banter)

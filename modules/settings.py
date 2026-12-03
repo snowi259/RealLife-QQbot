@@ -109,7 +109,7 @@ if not CONTEXT_MEMORY_FILE.is_absolute():
 # ============================================================
 # 双猫娘生活状态系统参数
 # 默认使用 UTC+8；可通过 LIFE_TIMEZONE_OFFSET_HOURS 调整。
-# 每天 23:00 夜间睡眠，白天仍会随机小睡。
+# 每天 24:00（次日 00:00）夜间睡眠，白天仍会随机小睡。
 # ============================================================
 def _read_timezone_offset_hours():
     try:
@@ -127,7 +127,8 @@ def _read_timezone_offset_hours():
 
 LIFE_TIMEZONE_OFFSET_HOURS = _read_timezone_offset_hours()
 LIFE_TIMEZONE = timezone(timedelta(hours=LIFE_TIMEZONE_OFFSET_HOURS))
-LIFE_BEDTIME_HOUR = 23
+LIFE_BEDTIME_HOUR = 24
+LIFE_BANTER_START_HOUR = 8  # 自动自主聊天最早允许启动的本地小时
 LIFE_NIGHT_SLEEP_MIN_HOURS = 7
 LIFE_NIGHT_SLEEP_MAX_HOURS = 9
 LIFE_NAP_AWAKE_MIN_MINUTES = 45

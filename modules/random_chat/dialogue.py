@@ -6,11 +6,8 @@ from modules import memory as shared_memory
 import time
 from modules.deepseek import call_deepseek
 from modules.logger import logger
-from modules.prompts import (
-    BANTER_FALLBACK_TOPIC_TITLE, BANTER_FALLBACK_TOPIC_PROMPT, BANTER_TASK_PROMPT,
-    BANTER_LIFE_PROMPT, BANTER_HISTORY_PROMPT, BANTER_SAME_SPEAKER_PROMPT,
-)
 from modules.qq.text import split_text
+from modules.prompts import AUTONOMOUS_CONTINUATION_PROMPT, AUTONOMOUS_LIFE_PROMPT, AUTONOMOUS_TASK_PROMPT
 
 class BanterDialogueMixin:
     async def _run_autonomous_banter_turn(self, task):
@@ -40,15 +37,22 @@ class BanterDialogueMixin:
             history = await asyncio.to_thread(shared_memory.context_memory.get_history, "global")
             previous_line = task.get("last_line") or ""
             other_name = "巧克力" if runtime.BOT_NAME == "香子兰" else "香子兰"
-            topic_title = task.get("topic_title") or BANTER_FALLBACK_TOPIC_TITLE
-            topic_prompt = task.get("topic_prompt") or BANTER_FALLBACK_TOPIC_PROMPT
+            topic_title = task.get("topic_title") or "【待填写：自主聊天话题标题】"
+            topic_prompt = task.get("topic_prompt") or "【待填写：自主聊天话题引导提示词】"
             time_context = task.get("time_context") if isinstance(task.get("time_context"), dict) else {}
             time_text = time_context.get("formatted", "")
+            history_required = task.get("topic_requires_history") is True
+            task_data = {
+                "topic_title": topic_title,
+                "topic_prompt": topic_prompt,
+                "current_time": time_text or "时间信息暂不可用",
+                "topic_requires_history": history_required,
+            }
             user_text = (
-                BANTER_TASK_PROMPT
-                + "\n【本轮选定话题】{}\n【话题引导】{}\n【当前时间】{}\n".format(
-                    topic_title, topic_prompt, time_text or "时间信息暂不可用"
-                )
+                AUTONOMOUS_TASK_PROMPT
+                + "\n<autonomous_task_data>\n"
+                + json.dumps(task_data, ensure_ascii=False)
+                + "\n</autonomous_task_data>"
             )
             paired = None
             sequence = task.get("speaker_sequence", [])
@@ -59,26 +63,36 @@ class BanterDialogueMixin:
                 and sequence[last_sent_index] == runtime.BOT_NAME
             )
             if previous_line:
-                if same_speaker:
-                    user_text += "\n上一条发言者（当前 Bot）：" + runtime.BOT_NAME + "\n上一条台词：" + previous_line
-                else:
-                    user_text += "\n上一条发言者（另一 Bot）：" + other_name + "\n上一条台词：" + previous_line
+                user_text += (
+                    "\n<previous_turn_data>\n"
+                    + json.dumps(
+                        {
+                            "previous_speaker": "self" if same_speaker else "other_bot",
+                            "previous_line": previous_line,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n</previous_turn_data>"
+                )
+                if not same_speaker:
                     paired = {"bot_name": other_name, "reply": previous_line}
+            life_prompt = AUTONOMOUS_LIFE_PROMPT
+            if same_speaker:
+                life_prompt += (
+                    "\n\n" + AUTONOMOUS_CONTINUATION_PROMPT
+                    + "\n<previous_self_reply>\n"
+                    + json.dumps(
+                        {"speaker": runtime.BOT_NAME, "line": previous_line},
+                        ensure_ascii=False,
+                    )
+                    + "\n</previous_self_reply>"
+                )
             request_history = history + [{"role": "user", "content": user_text}]
             try:
                 previous_score = await asyncio.to_thread(shared_memory.context_memory.read_score, runtime.BOT_NAME)
             except Exception:
                 logger.exception("自主闲聊读取情感数值失败 | bot=%s", runtime.BOT_NAME)
                 previous_score = 0
-            history_required = task.get("topic_requires_history") is True
-            life_prompt = BANTER_LIFE_PROMPT
-            if history_required:
-                life_prompt += "\n" + BANTER_HISTORY_PROMPT
-            if same_speaker:
-                life_prompt += (
-                    "\n\n" + BANTER_SAME_SPEAKER_PROMPT + "\n上一条本人发言："
-                    + json.dumps({"说话者": runtime.BOT_NAME, "台词": previous_line}, ensure_ascii=False)
-                )
             answer, next_score = await asyncio.to_thread(
                 call_deepseek, user_text, "autonomous_banter/{}".format(banter_id),
                 request_history, True, None, False, paired, previous_score, life_prompt,

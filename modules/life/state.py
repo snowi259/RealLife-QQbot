@@ -317,7 +317,7 @@ class LifeStateMixin:
                 return False
             return message_id == self._runtime_state.get("last_human_message_id", "")
 
-    def record_human_group_message(self, bot_name, now=None, message_id=None):
+    def record_human_group_message(self, bot_name, now=None, message_id=None, interrupt_banter=True):
         """记录真人群消息；同一 QQ 消息被两个 Bot 进程重复投递时只应用一次副作用。"""
         now = _life_timestamp(now or time.time())
         if bot_name not in ("香子兰", "巧克力"):
@@ -338,20 +338,28 @@ class LifeStateMixin:
                 return self._save_locked()
 
             state["last_human_message_at"] = max(state["last_human_message_at"], now)
-            if message_id:
-                state["last_human_message_id"] = message_id
-                recent_ids.append(message_id)
-                state["recent_human_message_ids"] = recent_ids[-128:]
-            # 新的真人消息会取消尚未启动的 /r 排队请求；/r 本身在本函数之后才注册请求。
-            state["manual_banter_pending"] = False
+            # 非执行者收到控制指令仍记录活动与续期，但不认领中断副作用；
+            # 两应用 ID 不同，巧克力的迟到 /r 事件不能取消香子兰刚启动的任务。
+            if interrupt_banter:
+                if message_id:
+                    state["last_human_message_id"] = message_id
+                    recent_ids.append(message_id)
+                    state["recent_human_message_ids"] = recent_ids[-128:]
+                state["manual_banter_pending"] = False
             bot["last_group_context_at"] = now
             bot["last_heartbeat_at"] = now
-            # 若夜间已被叫醒，主人持续发言时顺延清醒时间，避免正在聊天时自动睡回去。
-            if bot["status"] == "awake" and bot["night_wake_at"] > now and bot["wake_override_until"] > 0:
-                bot["wake_override_until"] = now + LIFE_NIGHT_WAKE_OVERRIDE_MINUTES * 60
+            # 若夜间已被叫醒，真人群消息为两只已临时清醒的 Bot 顺延清醒时间。
+            # 在同一个事务中处理，避免另一进程收到相同 ID 后走去重分支而漏掉续期。
+            # 不唤醒正在睡眠的 Bot，也不改变未被叫醒时的固定夜间作息。
+            for awake_bot in state["bots"].values():
+                if (awake_bot["status"] == "awake" and awake_bot["night_wake_at"] > now
+                        and awake_bot["wake_override_until"] > 0):
+                    awake_bot["wake_override_until"] = max(
+                        awake_bot["wake_override_until"], now + LIFE_NIGHT_WAKE_OVERRIDE_MINUTES * 60
+                    )
             # 主人回来后不再开启下一条；若当前 Bot 已认领一条消息，则在该条边界暂停。
             banter = state["banter"]
-            if banter["active"]:
+            if interrupt_banter and banter["active"]:
                 if banter.get("claim_bot"):
                     banter["cancel_requested"] = True
                 else:

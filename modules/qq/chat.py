@@ -3,16 +3,23 @@ import asyncio
 from modules import runtime
 from modules import memory as shared_memory
 import time
-from modules.commands import CommandContext, command_router
+from modules.commands import COMMAND_EXECUTOR, CommandContext, command_router
 from modules.deepseek import _find_first_reply_for_same_turn, call_deepseek
 from modules.logger import _log_text, logger
 from modules.media import _image_text_marker, download_qq_images_as_data_urls
-from modules.prompts import IMAGE_ONLY_PROMPT
 from modules.settings import CONTEXT_HISTORY_LIMIT, CONTEXT_MEMORY_FILE
+from modules.prompts import IMAGE_ONLY_USER_MESSAGE
 
 from modules.qq.text import split_text
 
 class ChatMixin:
+    async def _image_recognition_allowed(self, context):
+        try:
+            return await asyncio.to_thread(shared_memory.context_memory.read_image_recognition)
+        except (OSError, ValueError, TimeoutError):
+            logger.exception("无法确认识图状态，本轮禁止图片输入 | context=%s", context)
+            return False
+
     async def _process_chat_message(
         self, session_key, context, user_text, chat_kind, send_reply,
         remember_group=False, image_urls=None, message=None, life_prompt="",
@@ -21,7 +28,10 @@ class ChatMixin:
         command_context = CommandContext(
             runtime.BOT_NAME, chat_kind, context, session_key, message
         )
-        # 已注册群指令可能同时被两个 Bot 的全量消息事件收到，只执行一次。
+        # 所有已注册指令仅由香子兰执行，巧克力不认领、不回复、不交给模型。
+        if command_router.is_registered(user_text) and runtime.BOT_NAME != COMMAND_EXECUTOR:
+            return
+        # 保留香子兰自己的事件去重，防止全量和专用 @ 事件重复执行。
         if remember_group and message is not None and command_router.is_registered(user_text):
             group_id = getattr(message, "group_openid", "") or ""
             message_id = getattr(message, "id", None)
@@ -50,6 +60,11 @@ class ChatMixin:
                 return
 
         image_data_urls = []
+        if image_urls and not await self._image_recognition_allowed(context):
+            logger.info("识图已关闭，忽略图片附件 | context=%s", context)
+            if not user_text:
+                return
+            image_urls = []
         if image_urls:
             try:
                 # 沿用原有流程：在等待跨进程回复锁前完成附件读取。
@@ -118,6 +133,11 @@ class ChatMixin:
                 )
                 return
 
+        # 下载或等待回复锁期间开关可能已改变；在构造模型输入前重新确认。
+        if image_data_urls and not await self._image_recognition_allowed(context):
+            if not user_text:
+                return
+            image_data_urls = []
         sent_count = 0
         try:
             if remember_group and not user_text and not image_data_urls:
@@ -131,7 +151,7 @@ class ChatMixin:
                 if image_count else user_text
             )
             request_user_text = (
-                ("{} {}".format(memory_user_text, IMAGE_ONLY_PROMPT if not user_text else "")).strip()
+                ("{} {}".format(memory_user_text, IMAGE_ONLY_USER_MESSAGE if not user_text else "")).strip()
                 if image_count else user_text
             )
             paired_first_reply = None

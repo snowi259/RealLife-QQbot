@@ -7,7 +7,7 @@ import time
 from datetime import timedelta
 from modules.file_lock import _CrossProcessFileLock
 from modules.life.state import _life_timestamp
-from modules.settings import LIFE_BEDTIME_HOUR, LIFE_NAP_AWAKE_MAX_MINUTES, LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_NAP_SLEEP_MAX_MINUTES, LIFE_NAP_SLEEP_MIN_MINUTES, LIFE_NIGHT_SLEEP_MAX_HOURS, LIFE_NIGHT_SLEEP_MIN_HOURS, LIFE_NIGHT_WAKE_OVERRIDE_MINUTES, LIFE_TIMEZONE
+from modules.settings import LIFE_BEDTIME_HOUR, LIFE_NAP_AWAKE_MAX_MINUTES, LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_NAP_SLEEP_MAX_MINUTES, LIFE_NAP_SLEEP_MIN_MINUTES, LIFE_NIGHT_SLEEP_MAX_HOURS, LIFE_NIGHT_SLEEP_MIN_HOURS, LIFE_NIGHT_WAKE_OVERRIDE_MINUTES, LIFE_OWNER_AWAY_SECONDS, LIFE_TIMEZONE
 
 class SleepMixin:
     def get_bot_life_status(self, bot_name):
@@ -65,6 +65,7 @@ class SleepMixin:
             return None
         local_now = datetime.fromtimestamp(now, LIFE_TIMEZONE)
         today = local_now.date()
+        # 24:00 归属于前一天的夜间作息；沿用原 night_sleep_date 键，兼容旧记录。
         if local_now.hour >= LIFE_BEDTIME_HOUR:
             night_date = today
         elif local_now.hour < 10:
@@ -122,18 +123,26 @@ class SleepMixin:
                     event = "nap_woke"
                 changed = True
 
-            # 23:00 固定夜间作息。跨午夜仍以入睡那一天作为 night_sleep_date。
+            # 24:00 固定夜间作息。以此前的日历日作为 night_sleep_date。
             if night_key:
                 if bot["night_sleep_date"] != night_key:
-                    bedtime = datetime.combine(night_date, datetime_time(LIFE_BEDTIME_HOUR, 0), tzinfo=LIFE_TIMEZONE)
+                    # datetime.time 不接受 hour=24；从当日零点加小时数，正确跨日。
+                    bedtime = datetime.combine(night_date, datetime_time(0, 0), tzinfo=LIFE_TIMEZONE) + timedelta(hours=LIFE_BEDTIME_HOUR)
                     duration = random.uniform(LIFE_NIGHT_SLEEP_MIN_HOURS, LIFE_NIGHT_SLEEP_MAX_HOURS) * 3600
                     bot["night_sleep_date"] = night_key
                     bot["night_wake_at"] = bedtime.timestamp() + duration
                     changed = True
                 night_wake_at = bot["night_wake_at"]
                 if night_wake_at > now:
-                    if bot["wake_override_until"] > now:
-                        # 被主人叫醒后的临时清醒期尚未结束。
+                    # 仅已被叫醒的 Bot 可延长夜间清醒期；普通群消息不能唤醒睡眠中的 Bot。
+                    override_until = bot["wake_override_until"]
+                    if bot["status"] == "awake" and override_until > 0:
+                        override_until = max(
+                            override_until,
+                            runtime["last_human_message_at"] + LIFE_NIGHT_WAKE_OVERRIDE_MINUTES * 60,
+                        )
+                    if override_until > now:
+                        # 自唤醒或最后一条真人群消息起不足 30 分钟。
                         if bot["status"] != "awake":
                             bot["status"] = "awake"
                             bot["sleep_kind"] = None
@@ -173,6 +182,10 @@ class SleepMixin:
                         if banter_active:
                             bot["next_nap_at"] = now + 20 * 60
                             changed = True
+                        elif now - runtime["last_human_message_at"] < LIFE_OWNER_AWAY_SECONDS:
+                            # 真人仍在交流：两个 Bot 共用最近活动时间；到期小睡暂缓。
+                            # 保留原 next_nap_at，不反复写盘；空闲满 30 分钟后再检查入睡资格。
+                            pass
                         elif other["status"] == "sleeping" and other["sleep_kind"] == "nap":
                             bot["next_nap_at"] = now + random.uniform(20, 40) * 60
                             changed = True

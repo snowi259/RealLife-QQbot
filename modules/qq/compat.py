@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from botpy.connection import ConnectionState
-from botpy.message import GroupMessage
+from botpy.message import GroupMessage, C2CMessage
+from modules.qq.faces import is_face_attachment, face_attachment_title
 from modules.logger import logger
 
 # ============================================================
@@ -52,5 +53,30 @@ def _install_group_message_compat():
     )
 
 
+def _install_face_attachment_compat():
+    # 官方 SDK 附件类会丢弃未列入字段的类型元数据。只保留派生的分类与标题。
+    # 群聊和私聊常共享 BaseMessage._Attachments；标记避免重复包装。
+    for message_class in (GroupMessage, C2CMessage):
+        try:
+            attachment_class = message_class._Attachments
+            original = attachment_class.__init__
+            if getattr(original, "_qqbot_face_metadata", False):
+                continue
+
+            def make_init(original_init):
+                def init(self, data):
+                    original_init(self, data)
+                    if isinstance(data, dict) and is_face_attachment(data):
+                        self._qqbot_is_face = True
+                        self._qqbot_face_title = face_attachment_title(data)
+                init._qqbot_face_metadata = True
+                return init
+
+            attachment_class.__init__ = make_init(original)
+        except Exception:
+            logger.exception("安装 QQ 表情附件元数据兼容补丁失败")
+
+
 _install_group_message_compat()
+_install_face_attachment_compat()
 

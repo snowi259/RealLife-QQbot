@@ -5,9 +5,11 @@ from modules import runtime
 from modules import memory as shared_memory
 import time
 from modules.logger import _log_text, logger
+from modules.prompts import WAKE_UP_PROMPT
 from modules.media import extract_image_urls
-from modules.prompts import JUST_WOKE_PROMPT
 from modules.qq.text import clean_group_message
+from modules.qq.faces import filter_qq_faces
+from modules.commands import COMMAND_EXECUTOR, command_router
 
 class RoutingMixin:
     @staticmethod
@@ -112,7 +114,7 @@ class RoutingMixin:
             return True
         return message_id == self._latest_human_group_message_id
 
-    async def _record_human_activity(self, message):
+    async def _record_human_activity(self, message, interrupt_banter=True):
         """真人群消息刷新主人在场时间，并持久化本 Bot 的主动发送目标。"""
         if self._group_author_is_bot(message):
             return
@@ -140,7 +142,7 @@ class RoutingMixin:
         try:
             await asyncio.to_thread(
                 shared_memory.context_memory.record_human_group_message,
-                runtime.BOT_NAME, time.time(), getattr(message, "id", None),
+                runtime.BOT_NAME, time.time(), getattr(message, "id", None), interrupt_banter,
             )
         except Exception:
             logger.exception("更新主人在场时间失败 | bot=%s | message_id=%s", runtime.BOT_NAME, getattr(message, "id", None))
@@ -167,6 +169,33 @@ class RoutingMixin:
             self._seen_group_events.popitem(last=False)
         return True
 
+    @staticmethod
+    def _registered_group_command(message):
+        # 只对可能是指令的文本检查，普通聊天保持原路由。
+        raw = getattr(message, "content", "") or ""
+        if "/" not in raw:
+            return None
+        filtered_text, _ = filter_qq_faces(message)
+        text = clean_group_message(filtered_text)
+        return text if command_router.is_registered(text) else None
+
+    async def _handle_registered_group_command(self, message, command_text, explicit_wake=False):
+        if runtime.BOT_NAME != COMMAND_EXECUTOR:
+            return
+        self._remember_self_group_openid(message)
+        if not self._claim_group_event(message):
+            return
+        if explicit_wake:
+            await asyncio.to_thread(shared_memory.context_memory.wake_bot, runtime.BOT_NAME, time.time())
+        context = "group message_id={}".format(message.id)
+        async def send_reply(text, sequence, log_content=True):
+            await self._reply_group(message, text, sequence, log_content, proactive=not explicit_wake)
+        # 控制指令不受普通聊天睡眠拦截，/r 仍由原状态机检查夜间保护。
+        await self._process_chat_message(
+            "global", context, command_text, "群聊", send_reply,
+            remember_group=True, message=message,
+        )
+
     async def _handle_group_message_event(self, message, event_source, proactive, explicit_wake=False, public_mode=False):
         if self._group_author_is_bot(message):
             logger.info("忽略机器人账号发出的群消息，防止两个 Bot 相互触发 | bot=%s | source=%s | message_id=%s",
@@ -192,11 +221,12 @@ class RoutingMixin:
         life_prompt = ""
         just_woke = await asyncio.to_thread(shared_memory.context_memory.consume_just_woke, runtime.BOT_NAME)
         if just_woke:
-            life_prompt = JUST_WOKE_PROMPT
-        user_text = clean_group_message(raw_text)
+            life_prompt = WAKE_UP_PROMPT
+        filtered_text, had_face = filter_qq_faces(message)
+        user_text = clean_group_message(filtered_text)
         if public_mode:
             # 仅普通公屏消息忽略图片/表情/贴纸附件：不枚举附件、不下载、不传给模型。
-            # message.content 原样保留 Unicode Emoji 与 QQ/CQ 表情标记。
+            # 保留 Unicode Emoji 和普通方括号文本；明确 QQ 表情标记已过滤。
             image_urls = []
             mode = "公屏文字消息"
             logger.info("收到%s | bot=%s | source=%s | context=%s | text=%s | attachments=ignored",
@@ -211,6 +241,10 @@ class RoutingMixin:
             mode = "主动群消息" if proactive else "@机器人消息"
             logger.info("收到%s | bot=%s | source=%s | context=%s | raw_text=%s | image_count=%s",
                         mode, runtime.BOT_NAME, event_source, context, _log_text(raw_text), len(image_urls))
+
+        if had_face and not user_text and not image_urls:
+            logger.info("仅含已识别的 QQ 表情，忽略 | bot=%s | context=%s", runtime.BOT_NAME, context)
+            return
 
         async def send_reply(text, sequence, log_content=True):
             await self._reply_group(message, text, sequence, log_content, proactive=proactive)

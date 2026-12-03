@@ -14,8 +14,11 @@ from modules.settings import LIFE_TIMEZONE, RANDOM_CHAT_CONFIG_FILE, RANDOM_TOPI
 
 def _stats_reply():
     try:
-        score = shared_memory.context_memory.read_score(runtime.BOT_NAME)
-        return "情感数值：{:+d}".format(score) if score else "情感数值：0"
+        scores = shared_memory.context_memory.read_scores()
+        return "\n".join(
+            "{}情感数值：{}".format(name, "{:+d}".format(scores[name]) if scores[name] else "0")
+            for name in ("香子兰", "巧克力")
+        )
     except (OSError, ValueError, TimeoutError):
         logger.exception("情感数值读取失败 | bot=%s", runtime.BOT_NAME)
         return "情感数值读取失败，请检查 group_context_memory.json。"
@@ -94,6 +97,9 @@ class CommandRouter:
             # 不改写原文、不拦截未知指令，由调用方按原流程交给 DeepSeek。
             return False
 
+        if ctx.bot_name != COMMAND_EXECUTOR:
+            return True
+
         logger.info("命中文本指令 | bot=%s | command=%s | context=%s",
                     ctx.bot_name, name, ctx.request_context)
         try:
@@ -118,13 +124,14 @@ class CommandRouter:
 # 指令注册区：在这里增加 @command_router.register(...) 即可扩展指令。
 # 每个处理函数接收 ctx（当前消息上下文）和 args（命令后的参数），返回结果文本。
 command_router = CommandRouter()
+COMMAND_EXECUTOR = "香子兰"
 
 
-@command_router.register("/stats", "查询当前猫娘情感数值")
+@command_router.register("/stats", "查询香子兰和巧克力各自的情感数值")
 async def _command_stats(ctx, args):
     if args:
         return "用法：/stats"
-    # 沿用原有查询逻辑，仍然只显示当前 Bot 的情感数值。
+    # 在同一次共享文件读取中取得两位角色的分数。
     return await asyncio.to_thread(_stats_reply)
 
 
@@ -136,6 +143,20 @@ async def _command_admin(ctx, args):
     logger.info("双 Bot 无条件执行模式已切换 | by_bot=%s | enabled=%s | context=%s",
                 ctx.bot_name, enabled, ctx.request_context)
     return "香子兰和巧克力的无条件执行模式：{}".format("已开启" if enabled else "已关闭")
+
+
+@command_router.register("/i", "切换两只 Bot 的识图模式，也可使用 /i on、/i off、/i status")
+async def _command_image(ctx, args):
+    arg = args.strip().lower()
+    if arg not in ("", "on", "off", "status"):
+        return "用法：/i（切换），/i on（开启），/i off（关闭），/i status（查询）"
+    if not arg:
+        enabled = await asyncio.to_thread(shared_memory.context_memory.toggle_image_recognition)
+    elif arg == "status":
+        enabled = await asyncio.to_thread(shared_memory.context_memory.read_image_recognition)
+    else:
+        enabled = await asyncio.to_thread(shared_memory.context_memory.set_image_recognition, arg == "on")
+    return "香子兰和巧克力的识图功能：{}（文字及 Unicode Emoji 不受影响）".format("已开启" if enabled else "已关闭")
 
 
 @command_router.register("/r", "立即触发当前时间的话题随机对话")

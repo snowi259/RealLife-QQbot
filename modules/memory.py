@@ -34,6 +34,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
         self._history = []
         self._emotion_scores = {"香子兰": 0, "巧克力": 0}
         self._admin_mode = False
+        self._image_recognition_enabled = False
         # 跨进程指令去重：避免两个 Bot 同时收到同一条 /admin 时翻转两次。
         self._processed_command_ids = []
         self._runtime_state = _default_life_runtime_state()
@@ -59,6 +60,13 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             if not self._reload_locked():
                 raise ValueError("共享记忆读取失败，无法读取情感数值")
             return self._emotion_scores[bot_name]
+
+    def read_scores(self):
+        """一次读取两位角色的分数，使用相同的共享文件锁和快照。"""
+        with _CrossProcessFileLock(self.storage_path):
+            if not self._reload_locked():
+                raise ValueError("共享记忆读取失败，无法读取情感数值")
+            return dict(self._emotion_scores)
 
     def write_score(self, bot_name, score):
         """只更新本角色分数，保留全部消息、另一位角色分数及接话时间。"""
@@ -91,6 +99,40 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 self._admin_mode = previous
                 raise OSError("无条件执行模式保存失败")
             return self._admin_mode
+
+    def read_image_recognition(self):
+        """两个 Bot 共用识图开关；仅有图片的请求才额外读取。"""
+        with _CrossProcessFileLock(self.storage_path):
+            if not self._reload_locked():
+                raise ValueError("共享记忆读取失败，无法确认识图状态")
+            return self._image_recognition_enabled
+
+    def toggle_image_recognition(self):
+        """与 /admin 一样在共享文件锁内原子翻转并持久化。"""
+        with _CrossProcessFileLock(self.storage_path):
+            if not self._reload_locked():
+                raise ValueError("共享记忆读取失败，禁止切换识图")
+            previous = self._image_recognition_enabled
+            self._image_recognition_enabled = not previous
+            if not self._save_locked():
+                self._image_recognition_enabled = previous
+                raise OSError("识图开关保存失败")
+            return self._image_recognition_enabled
+
+    def set_image_recognition(self, enabled):
+        """显式设置而不是翻转，跨应用重复指令不会导致反向切换。"""
+        if type(enabled) is not bool:
+            raise ValueError("识图开关必须为布尔值")
+        with _CrossProcessFileLock(self.storage_path):
+            if not self._reload_locked():
+                raise ValueError("共享记忆读取失败，禁止切换识图")
+            previous = self._image_recognition_enabled
+            if previous != enabled:
+                self._image_recognition_enabled = enabled
+                if not self._save_locked():
+                    self._image_recognition_enabled = previous
+                    raise OSError("识图开关保存失败")
+            return enabled
 
     def _load_legacy_scores(self):
         """仅当共享文件还没有 emotion_scores 字段时，导入上版本的独立文件。"""
@@ -199,6 +241,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 self._history = []
                 self.last_group_turn_at = 0.0
                 self._admin_mode = False
+                self._image_recognition_enabled = False
                 self._processed_command_ids = []
                 self._runtime_state = _default_life_runtime_state()
                 self._emotion_scores = self._load_legacy_scores()
@@ -219,6 +262,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                                or int(payload.get("version", 0) or 0) < self.FILE_VERSION)
             # 旧文件没有此键时默认为关闭；不把字符串 "false" 等值误判为开启。
             self._admin_mode = payload.get("admin_mode", False) is True
+            self._image_recognition_enabled = payload.get("image_recognition_enabled", False) is True
             raw_command_ids = payload.get("processed_command_ids", [])
             if isinstance(raw_command_ids, list):
                 self._processed_command_ids = [
@@ -288,6 +332,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 "emotion_scores": self._emotion_scores,
                 "last_group_turn_at": self.last_group_turn_at,
                 "admin_mode": self._admin_mode,
+                "image_recognition_enabled": self._image_recognition_enabled,
                 "processed_command_ids": self._processed_command_ids[-128:],
                 "runtime_state": self._runtime_state,
             }

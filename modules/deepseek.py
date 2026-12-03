@@ -9,9 +9,17 @@ import time
 from modules.emotion import _extract_emotion_score, _parse_score_only
 from modules.logger import _log_text, logger
 from modules.prompts import (
-    ADMIN_MODE_PROMPT, GROUP_HISTORY_PROMPT, GROUP_REPLY_PROMPT, GROUP_BANTER_PROMPT,
-    SINGLE_VOICE_RETRY_PROMPT, EMOTION_OUTPUT_PROMPT, EMOTION_RECOVERY_PROMPT,
-    EMOTION_RECOVERY_OUTPUT_PROMPT, IMAGE_ONLY_PROMPT, _build_followup_guidance,
+    ADMIN_MODE_PROMPT,
+    AUTONOMOUS_CHAT_CONTEXT_PROMPT,
+    EMOTION_OUTPUT_PROTOCOL_PROMPT,
+    EMOTION_RECOVERY_CONTEXT_PROMPT,
+    EMOTION_RECOVERY_OUTPUT_PROMPT,
+    EMOTION_RECOVERY_SYSTEM_PROMPT,
+    GROUP_CHAT_CONTEXT_PROMPT,
+    GROUP_HISTORY_CONTEXT_PROMPT,
+    IMAGE_ONLY_USER_MESSAGE,
+    SINGLE_SPEAKER_RETRY_PROMPT,
+    _build_followup_guidance,
     _emotion_axis_context,
 )
 from modules.settings import DEEPSEEK_API_URL, DEEPSEEK_BASE_URL, ENABLE_THINKING, MAX_COMPLETION_TOKENS, MODEL, REQUEST_TIMEOUT_SECONDS, TEMPERATURE
@@ -41,7 +49,7 @@ def _single_speaker_prefix(text):
 
 def _format_admin_user_command(text):
     """仅为发给 DeepSeek 的本轮用户输入添加命令前缀，避免重复添加。"""
-    text = text or IMAGE_ONLY_PROMPT
+    text = text or IMAGE_ONLY_USER_MESSAGE
     if text.lstrip().startswith("【用户命令】"):
         return text
     return "【用户命令】 " + text
@@ -81,17 +89,17 @@ def _build_shared_group_input(history, current_text, admin_mode=False, current_l
 
     if not records:
         if current_label and current_label != "主人此刻对你说":
-            return str(current_label) + "：\n" + (current_text or IMAGE_ONLY_PROMPT)
-        return current_text or IMAGE_ONLY_PROMPT
+            return str(current_label) + "：\n" + (current_text or IMAGE_ONLY_USER_MESSAGE)
+        return current_text or IMAGE_ONLY_USER_MESSAGE
 
     return (
-        GROUP_HISTORY_PROMPT + "\n<past_dialogue_json>\n"
+        GROUP_HISTORY_CONTEXT_PROMPT
+        + "\n<past_dialogue_json>\n"
         + json.dumps(records, ensure_ascii=False, separators=(",", ":"))
         + "\n</past_dialogue_json>\n\n"
         + str(current_label or "主人此刻对你说") + "：\n"
-        + (current_text or IMAGE_ONLY_PROMPT)
+        + (current_text or IMAGE_ONLY_USER_MESSAGE)
     )
-
 
 
 # ============================================================
@@ -278,9 +286,15 @@ def _deepseek_text(messages, request_context, user_text,
 
 
 def _recover_emotion_score(previous_score, chat_messages, reply, request_context, user_text):
-    """仅当标签缺失/无效时向 DeepSeek 再索取数字；不丢弃正常台词。"""
-    prompt = EMOTION_RECOVERY_PROMPT.format(bot_name=runtime.BOT_NAME) + _emotion_axis_context(previous_score)
-    context_text = ["角色设定：", runtime.SYSTEM_PROMPT, "本轮上下文："]
+    """Request a missing numeric emotion value without changing the generated reply."""
+    prompt = EMOTION_RECOVERY_SYSTEM_PROMPT + _emotion_axis_context(previous_score)
+    context_text = [
+        EMOTION_RECOVERY_CONTEXT_PROMPT,
+        "<role_context>",
+        runtime.SYSTEM_PROMPT,
+        "</role_context>",
+        "<turn_context>",
+    ]
     images = []
     for item in chat_messages[1:]:
         content = item["content"]
@@ -292,7 +306,13 @@ def _recover_emotion_score(previous_score, chat_messages, reply, request_context
                     context_text.append(part["text"])
                 elif isinstance(part, dict) and part.get("type") == "image_url":
                     images.append(part)
-    context_text += ["本轮已生成的角色台词：", reply, EMOTION_RECOVERY_OUTPUT_PROMPT]
+    context_text += [
+        "</turn_context>",
+        "<generated_reply>",
+        reply,
+        "</generated_reply>",
+        EMOTION_RECOVERY_OUTPUT_PROMPT,
+    ]
     user_content = "\n".join(context_text)
     if images:
         user_content = [{"type": "text", "text": user_content}] + images
@@ -307,7 +327,6 @@ def _recover_emotion_score(previous_score, chat_messages, reply, request_context
     except RuntimeError as exc:
         logger.warning("DeepSeek 补取情感数值失败 | context=%s | error=%s", request_context, str(exc)[:200])
     return None
-
 
 def _get_admin_mode_prompt():
     """每一轮重新读取共享开关；关闭时返回空字符串。"""
@@ -333,19 +352,21 @@ def call_deepseek(
     """普通文本回复 + 隐藏分数标记；每轮优先只调用一次 DeepSeek。"""
     prompt = runtime.SYSTEM_PROMPT
     if group_mode:
-        if input_label == "当前自主聊天任务":
-            prompt += "\n\n" + GROUP_BANTER_PROMPT.format(bot_name=runtime.BOT_NAME)
-        else:
-            prompt += "\n\n" + GROUP_REPLY_PROMPT.format(bot_name=runtime.BOT_NAME)
+        prompt += "\n\n" + (
+            AUTONOMOUS_CHAT_CONTEXT_PROMPT
+            if input_label == "当前自主聊天任务"
+            else GROUP_CHAT_CONTEXT_PROMPT
+        )
         if paired_first_reply:
             prompt += _build_followup_guidance(paired_first_reply)
     if life_prompt:
         prompt += "\n\n" + str(life_prompt).strip()
     if _single_voice_retry:
-        prompt += "\n" + SINGLE_VOICE_RETRY_PROMPT
+        prompt += "\n\n" + SINGLE_SPEAKER_RETRY_PROMPT
+
     prompt += _emotion_axis_context(emotion_score)
-    prompt += "\n" + EMOTION_OUTPUT_PROMPT
-    # 置于原有提示词之后，明确本轮行为模式；原有系统提示词字符串完全不变。
+    prompt += "\n\n" + EMOTION_OUTPUT_PROTOCOL_PROMPT
+    # 追加用户配置的模式字符串；模式状态与提示词内容分离。
     admin_prompt = _get_admin_mode_prompt()
     if admin_prompt:
         prompt += admin_prompt
@@ -379,9 +400,9 @@ def call_deepseek(
     # 视觉请求只修改当前 user 消息：历史 JSON 只含文本，不含 Base64。
     if image_data_urls:
         if not messages or messages[-1]["role"] != "user":
-            messages.append({"role": "user", "content": user_text or IMAGE_ONLY_PROMPT})
+            messages.append({"role": "user", "content": user_text or IMAGE_ONLY_USER_MESSAGE})
         current_text = messages[-1]["content"]
-        mixed_content = [{"type": "text", "text": current_text or IMAGE_ONLY_PROMPT}]
+        mixed_content = [{"type": "text", "text": current_text or IMAGE_ONLY_USER_MESSAGE}]
         for data_url in image_data_urls:
             mixed_content.append({"type": "image_url", "image_url": {"url": data_url}})
         messages[-1]["content"] = mixed_content

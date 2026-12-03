@@ -5,6 +5,7 @@ import requests
 import socket
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
+from modules.qq.faces import is_face_attachment
 
 # ============================================================
 # 7A. QQ 图片附件 -> DeepSeek Vision（图片不写入共享记忆）
@@ -28,6 +29,8 @@ def extract_image_urls(message):
     """兼容 botpy 的 dict / 对象附件；只选择图片，不把其他文件发往模型。"""
     found = []
     for item in getattr(message, "attachments", None) or []:
+        if is_face_attachment(item):
+            continue
         url = _attachment_field(item, "url", "")
         mime = str(_attachment_field(item, "content_type", "") or "").lower()
         name = str(_attachment_field(item, "filename", "") or "").lower()

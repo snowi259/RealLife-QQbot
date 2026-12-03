@@ -10,8 +10,10 @@ import time
 from modules.life.scheduler import LifeSchedulerMixin
 from modules.logger import _log_text, logger
 from modules.media import extract_image_urls
+from modules.qq.faces import filter_qq_faces
 from modules.qq.chat import ChatMixin
 from modules.qq.routing import RoutingMixin
+from modules.commands import COMMAND_EXECUTOR
 from modules.qq.sender import SenderMixin
 from modules.random_chat.dialogue import BanterDialogueMixin
 from modules.settings import CHOCOLA_GROUP_OPENID, CONTEXT_MEMORY_FILE, LIFE_BEDTIME_HOUR, LIFE_OWNER_AWAY_SECONDS, MODEL, VANILLA_GROUP_OPENID
@@ -73,7 +75,16 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
                         runtime.BOT_NAME, getattr(message, "id", None))
             return
         # 即使本条消息 @ 的是另一只 Bot，本进程也要知道真人刚刚发言，刷新主人在场计时。
-        await self._record_human_activity(message)
+        command_text = self._registered_group_command(message)
+        await self._record_human_activity(
+            message, interrupt_banter=not command_text or runtime.BOT_NAME == COMMAND_EXECUTOR
+        )
+        if command_text:
+            if runtime.BOT_NAME == COMMAND_EXECUTOR:
+                await self._handle_registered_group_command(
+                    message, command_text, explicit_wake=self._group_message_mentions_this_bot(message)
+                )
+            return
 
         raw_text = message.content or ""
         has_mention = self._group_message_has_any_mention(message)
@@ -107,7 +118,15 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
 
     async def on_group_at_message_create(self, message: GroupMessage):
         """专用 @ 事件只会投递给目标 Bot；@ 本身就是明确唤醒。"""
-        await self._record_human_activity(message)
+        if self._group_author_is_bot(message):
+            return
+        command_text = self._registered_group_command(message)
+        await self._record_human_activity(
+            message, interrupt_banter=not command_text or runtime.BOT_NAME == COMMAND_EXECUTOR
+        )
+        if command_text:
+            await self._handle_registered_group_command(message, command_text, explicit_wake=True)
+            return
         await self._handle_group_message_event(
             message, "GROUP_AT_MESSAGE_CREATE", False, explicit_wake=True
         )
@@ -115,8 +134,12 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
     async def on_c2c_message_create(self, message: C2CMessage):
         """腾讯 botpy 官方 C2C 私聊事件；私聊使用当前消息及本角色分数，不读取聊天历史。"""
         context = "c2c message_id={}".format(message.id)
-        user_text = (message.content or "").strip()
+        filtered_text, had_face = filter_qq_faces(message)
+        user_text = filtered_text.strip()
         image_urls = extract_image_urls(message)
+        if had_face and not user_text and not image_urls:
+            logger.info("仅含已识别的 QQ 表情，忽略 | context=%s", context)
+            return
         logger.info("私聊图片附件检测 | context=%s | count=%s", context, len(image_urls))
         logger.info(
             "收到 QQ 私聊消息 | context=%s | user_text=%s",

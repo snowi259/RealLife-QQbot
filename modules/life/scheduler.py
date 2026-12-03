@@ -38,7 +38,7 @@ class LifeSchedulerMixin:
                             )
                         except Exception:
                             # 话题配置损坏不能阻断原有睡眠/心跳维护。
-                            logger.exception("V2.1 话题池或配置加载失败，本轮不启动自主聊天")
+                            logger.exception("随机话题池或配置加载失败，本轮不启动自主聊天")
 
                 # tick 在选题/启动之后执行：活跃 banter 会阻止 nap；若已有 nap 则在 tick 中唤醒。
                 event = await asyncio.to_thread(shared_memory.context_memory.tick_bot_sleep, runtime.BOT_NAME, now)
