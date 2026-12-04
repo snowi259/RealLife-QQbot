@@ -1,81 +1,40 @@
 # -*- coding: utf-8 -*-
-"""Prompt placeholders for RealLife-QQbot.
-
-Replace the descriptive strings below with your own model instructions.
-The application logic and the machine-readable response protocol live elsewhere.
-"""
+"""Descriptive placeholders only. Fill all strings before use; see README for protocols."""
 import json
 
-
-# ============================================================
-# Character prompts
-# ============================================================
-VANILLA_SYSTEM_PROMPT = "【待填写：香子兰的基础人格、角色身份、语言风格、互动方式与回复边界提示词】"
-
-CHOCOLA_SYSTEM_PROMPT = "【待填写：巧克力的基础人格、角色身份、语言风格、互动方式与回复边界提示词】"
-
-
-# ============================================================
-# Emotion prompts
-# ============================================================
-EMOTION_AXIS_RULES = "【待填写：情感数值的定义、判断依据、取值范围及变化约束提示词】"
-
-EMOTION_RECOVERY_SYSTEM_PROMPT = "【待填写：情感标签缺失时，用于补取本轮情感数值的系统提示词】"
-
-EMOTION_RECOVERY_CONTEXT_PROMPT = "【待填写：情感补取请求中角色设定、历史上下文和已生成回复的组织说明提示词】"
-
-EMOTION_RECOVERY_OUTPUT_PROMPT = "【待填写：情感补取阶段的输出格式约束提示词；需与程序整数解析协议匹配】"
+VANILLA_SYSTEM_PROMPT = "【待填写：Bot A 基础人格、身份、语言风格和互动边界】"
+CHOCOLA_SYSTEM_PROMPT = "【待填写：Bot B 基础人格、身份、语言风格和互动边界】"
+EMOTION_AXIS_RULES = "【待填写：情感数轴含义、判断规则和数值变化约束】"
+ADMIN_MODE_PROMPT = "【待填写：共享管理模式开启时的行为设定】"
+FOLLOWUP_GUIDANCE_PROMPT = "【待填写：双 Bot 同轮第二位发言者的接话规则】"
+GROUP_HISTORY_CONTEXT_PROMPT = "【待填写：群聊历史引用、身份标注和当前消息定位】"
+GROUP_CHAT_CONTEXT_PROMPT = "【待填写：普通群聊身份区分和回复边界】"
+AUTONOMOUS_CHAT_CONTEXT_PROMPT = "【待填写：自主聊天身份区分和任务边界】"
+SINGLE_SPEAKER_RETRY_PROMPT = "【待填写：多人对白或空回复时的单角色纠正】"
+EMOTION_OUTPUT_PROTOCOL_PROMPT = "【待填写：正常回复的情感输出协议说明（参阅 README）】"
+EMOTION_OUTPUT_REMINDER_PROMPT = "【待填写：本轮情感标签输出提醒】"
+EMOTION_RECOVERY_SYSTEM_PROMPT = "【待填写：独立情感补取的任务与证据使用说明】"
+EMOTION_RECOVERY_OUTPUT_PROMPT = "【待填写：情感补取的整数输出格式说明】"
+IMAGE_ONLY_USER_MESSAGE = "【待填写：只有图片时的默认模型输入】"
+WAKE_UP_PROMPT = "【待填写：明确唤醒后的临时生活状态】"
+AUTONOMOUS_MANUAL_TASK_PROMPT = "【待填写：手动触发自主对话的任务说明】"
+AUTONOMOUS_AUTO_TASK_PROMPT = "【待填写：自动触发自主对话的任务说明】"
+AUTONOMOUS_TASK_PROMPT = "【待填写：自主聊天话题及行为边界】"
+AUTONOMOUS_LIFE_PROMPT = "【待填写：自主聊天生活场景及互动边界】"
+AUTONOMOUS_HISTORY_PROMPT = "【待填写：需要参考历史的自主话题附加说明】"
+AUTONOMOUS_CONTINUATION_PROMPT = "【待填写：同一 Bot 连续发言的衔接规则】"
+BANTER_FALLBACK_TOPIC_TITLE = "【待填写：未提供话题标题时的备用标题】"
+BANTER_FALLBACK_TOPIC_PROMPT = "【待填写：未提供话题引导时的备用提示词】"
+MEMORY_EXTRACTION_PROMPT = "【待填写：长期记忆提取、连续摘要、证据引用、冲突纠正、合并删除、事件日期及 JSON 输出协议说明（参阅 README）】"
+MEMORY_INJECTION_PROMPT = "【待填写：长期记忆引用、当前证据优先、争议和待审核状态、日期与真实性边界说明】"
 
 
 def _emotion_axis_context(score):
-    return (
-        "\n\n" + EMOTION_AXIS_RULES
-        + "\n上一轮情感数值（程序数据）：{:+d}".format(score)
-    )
-
-
-# ============================================================
-# Multi-Bot and group context prompts
-# ============================================================
-FOLLOWUP_GUIDANCE_PROMPT = "【待填写：同一轮双 Bot 回复中，第二位发言者承接第一位回复的提示词】"
-
-GROUP_HISTORY_CONTEXT_PROMPT = "【待填写：群聊历史作为参考资料时的身份标注、引用边界及当前消息定位提示词】"
-
-GROUP_CHAT_CONTEXT_PROMPT = "【待填写：群聊回复场景中的角色身份区分、历史上下文及单角色回复边界提示词】"
-
-AUTONOMOUS_CHAT_CONTEXT_PROMPT = "【待填写：自主聊天场景中的任务定位、角色身份及单角色回复边界提示词】"
-
-SINGLE_SPEAKER_RETRY_PROMPT = "【待填写：模型输出多人对白或角色串场时，纠正为单角色回复的提示词】"
-
-EMOTION_OUTPUT_PROTOCOL_PROMPT = "【待填写：正常回复时的情感数值处理及隐藏标签输出提示词；程序要求标签格式为 <emotion_score>整数</emotion_score>】"
-
-ADMIN_MODE_PROMPT = "【待填写：/admin 开启后追加的行为模式提示词】"
-
+    return ("\n\n" + EMOTION_AXIS_RULES + "\n"
+            + "你的上一轮情感数值是：{:+d}。".format(score))
 
 def _build_followup_guidance(first_reply):
-    """Attach the user-defined follow-up prompt and the previous Bot reply as data."""
     if not first_reply:
         return ""
-    return (
-        "\n\n" + FOLLOWUP_GUIDANCE_PROMPT
-        + "\n<previous_bot_reply>\n"
-        + json.dumps(
-            {"speaker": first_reply["bot_name"], "reply": first_reply["reply"]},
-            ensure_ascii=False,
-        )
-        + "\n</previous_bot_reply>"
-    )
-
-
-# ============================================================
-# Lifestyle prompts
-# ============================================================
-AUTONOMOUS_TASK_PROMPT = "【待填写：双 Bot 自主闲聊任务的说明及话题使用方式提示词】"
-
-AUTONOMOUS_LIFE_PROMPT = "【待填写：没有真人发言时，Bot 自主生活互动的场景及行为边界提示词】"
-
-AUTONOMOUS_CONTINUATION_PROMPT = "【待填写：同一 Bot 连续发言时，承接自己上一条台词的提示词】"
-
-WAKE_UP_PROMPT = "【待填写：Bot 被主人从睡眠状态唤醒后，表现刚睡醒状态的提示词】"
-
-IMAGE_ONLY_USER_MESSAGE = "【待填写：仅图片消息没有正文时，传递给模型的用户消息文本】"
+    return ("\n\n" + FOLLOWUP_GUIDANCE_PROMPT + "\n"
+            + json.dumps({"说话者": first_reply["bot_name"], "台词": first_reply["reply"]}, ensure_ascii=False))

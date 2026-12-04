@@ -12,6 +12,7 @@ from modules.logger import _log_text, logger
 from modules.media import extract_image_urls
 from modules.qq.faces import filter_qq_faces
 from modules.qq.chat import ChatMixin
+from modules.qq.coordination import reply_slot, finish_inflight
 from modules.qq.routing import RoutingMixin
 from modules.commands import COMMAND_EXECUTOR
 from modules.qq.sender import SenderMixin
@@ -58,7 +59,9 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
         else:
             logger.info("已恢复主动群发目标 | bot=%s | source=%s",
                         runtime.BOT_NAME, "env" if configured_group_openid else "shared_memory")
-        await asyncio.to_thread(shared_memory.context_memory.register_life_session, runtime.BOT_NAME, time.time())
+        # Reconnect cannot clear the active turn while either Bot is sending its chunks.
+        async with reply_slot(self, group=True, context="on_ready"):
+            await finish_inflight(asyncio.to_thread(shared_memory.context_memory.register_life_session, runtime.BOT_NAME, time.time()))
         initial_sleep_event = await asyncio.to_thread(shared_memory.context_memory.tick_bot_sleep, runtime.BOT_NAME, time.time())
         if initial_sleep_event:
             logger.info("登录后立即应用作息状态 | bot=%s | event=%s", runtime.BOT_NAME, initial_sleep_event)
@@ -74,6 +77,7 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
             logger.info("忽略 GROUP_MESSAGE_CREATE 中的机器人发言 | bot=%s | message_id=%s",
                         runtime.BOT_NAME, getattr(message, "id", None))
             return
+        user_timestamp = time.time()
         # 即使本条消息 @ 的是另一只 Bot，本进程也要知道真人刚刚发言，刷新主人在场计时。
         command_text = self._registered_group_command(message)
         await self._record_human_activity(
@@ -94,7 +98,7 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
                             runtime.BOT_NAME, getattr(message, "id", None))
                 return
             await self._handle_group_message_event(
-                message, "GROUP_MESSAGE_CREATE", False, explicit_wake=True
+                message, "GROUP_MESSAGE_CREATE", False, explicit_wake=True, user_timestamp=user_timestamp
             )
             return
 
@@ -107,19 +111,20 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
             # 文字直接叫名字不属于 QQ @，使用已验证成功的主动发送方式。
             await self._handle_group_message_event(
                 message, "GROUP_MESSAGE_CREATE_NAME_CALL", True,
-                explicit_wake=True, public_mode=True,
+                explicit_wake=True, public_mode=True, user_timestamp=user_timestamp,
             )
             return
 
         # 无 @、无点名：公屏模式只读取文字，附件中的图片/表情/贴纸直接忽略。
         await self._handle_group_message_event(
-            message, "GROUP_MESSAGE_CREATE", True, public_mode=True
+            message, "GROUP_MESSAGE_CREATE", True, public_mode=True, user_timestamp=user_timestamp
         )
 
     async def on_group_at_message_create(self, message: GroupMessage):
         """专用 @ 事件只会投递给目标 Bot；@ 本身就是明确唤醒。"""
         if self._group_author_is_bot(message):
             return
+        user_timestamp = time.time()
         command_text = self._registered_group_command(message)
         await self._record_human_activity(
             message, interrupt_banter=not command_text or runtime.BOT_NAME == COMMAND_EXECUTOR
@@ -128,7 +133,7 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
             await self._handle_registered_group_command(message, command_text, explicit_wake=True)
             return
         await self._handle_group_message_event(
-            message, "GROUP_AT_MESSAGE_CREATE", False, explicit_wake=True
+            message, "GROUP_AT_MESSAGE_CREATE", False, explicit_wake=True, user_timestamp=user_timestamp
         )
 
     async def on_c2c_message_create(self, message: C2CMessage):

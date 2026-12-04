@@ -32,3 +32,14 @@ def split_text(text: str, max_length: int = QQ_MAX_MESSAGE_LENGTH) -> List[str]:
         remaining = remaining[cut:].strip()
 
     return result or ["模型没有生成可发送的文本。"]
+
+
+# AI 台词的消息间隔；指令反馈仍采用原有 split_text。
+REPLY_CHUNK_INTERVAL = 0.5
+
+
+def split_reply_text(text: str, max_length: int = QQ_MAX_MESSAGE_LENGTH) -> List[str]:
+    """按非空文本行拆分 AI 台词；每一行仍遵守 QQ 长度限制。"""
+    # 只按真正的换行拆分，不按标点、动作括号或 QQ 界面自动折行拆分。
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return [chunk for line in lines for chunk in split_text(line, max_length)] or split_text(text, max_length)

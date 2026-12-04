@@ -9,12 +9,13 @@ import time
 import uuid
 from modules.file_lock import _CrossProcessFileLock
 from modules.life.state import _clear_banter_state, _life_timestamp
+from modules.memory_bank.temporal import stamp_fields
 from modules.settings import LIFE_BANTER_START_HOUR, LIFE_BEDTIME_HOUR, LIFE_TIMEZONE
 from modules.settings import LIFE_BANTER_CHANCE_PER_MINUTE, LIFE_BANTER_CLAIM_LEASE_SECONDS, LIFE_BANTER_COOLDOWN_MAX_SECONDS, LIFE_BANTER_COOLDOWN_MIN_SECONDS, LIFE_BANTER_MAX_RETRIES, LIFE_BANTER_TURN_MAX_SECONDS, LIFE_BANTER_TURN_MIN_SECONDS, LIFE_NAP_AWAKE_MAX_MINUTES, LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_OWNER_AWAY_SECONDS, LIFE_SCHEDULER_INTERVAL_SECONDS
 
 class BanterStateMixin:
     def maybe_start_banter(
-        self, now, roll, initiator, topic_pool, topic_config, time_context, force=False
+        self, now, roll, initiator, topic_pool, topic_config, time_context, force=False, custom_topic=None
     ):
         """在共享锁内完成资格检查、子话题去重、选题和任务创建。
 
@@ -30,9 +31,15 @@ class BanterStateMixin:
                 return None
             state = self._runtime_state
             banter = state["banter"]
+            # Explicit commands replace the pending request; scheduler retries
+            # consume the value under the lock instead of overwriting it.
+            if force:
+                if custom_topic is not None:
+                    state["manual_banter_pending"] = custom_topic.strip()[:200] or True
+                elif not state.get("manual_banter_pending"):
+                    return None  # another process already consumed this request
             if banter["active"]:
                 if force:
-                    state["manual_banter_pending"] = True
                     self._save_locked()
                 return None
 
@@ -43,14 +50,10 @@ class BanterStateMixin:
                 for name in ("香子兰", "巧克力")
             ):
                 if force:
-                    state["manual_banter_pending"] = True
                     self._save_locked()
                 return None
 
-            if force:
-                # 先登记请求，允许另一个 Bot 进程稍后补齐本次群消息上下文。
-                state["manual_banter_pending"] = True
-            else:
+            if not force:
                 if state.get("manual_banter_pending"):
                     return None
                 if now < banter["cooldown_until"]:
@@ -94,10 +97,19 @@ class BanterStateMixin:
             if not force and roll >= LIFE_BANTER_CHANCE_PER_MINUTE * (LIFE_SCHEDULER_INTERVAL_SECONDS / 60.0):
                 return None
 
-            topic = select_topic(
-                topic_pool, topic_config, time_context,
-                state.get("topic_history", []), now=now,
-            )
+            requested_topic = state.get("manual_banter_pending") if force else None
+            if isinstance(requested_topic, str):
+                topic = {"subtopic_id": "", "category_id": "custom",
+                         "title": requested_topic, "prompt_hint": requested_topic}
+            else:
+                if topic_pool is None:
+                    # A newer random request replaced the custom request while
+                    # the scheduler was loading config; retry with the pool.
+                    return None
+                topic = select_topic(
+                    topic_pool, topic_config, time_context,
+                    state.get("topic_history", []), now=now,
+                )
             if topic is None:
                 if force:
                     state["manual_banter_pending"] = False
@@ -195,11 +207,20 @@ class BanterStateMixin:
 
             phase = banter.get("turn_phase", "idle")
             claim_until = float(banter.get("claim_until", 0.0) or 0.0)
-            if phase == "sending" and now < claim_until:
+            if phase == "sending":
+                if now < claim_until:
+                    return None
+                # Sending may have reached QQ even if the local confirmation was lost.
+                # Never regenerate/replay an expired sending turn.
+                if self.logger:
+                    self.logger.error("自主聊天发送确认超时，终止本轮以防重复发送 | bot=%s | turn_index=%s", bot_name, turn_index)
+                banter["cooldown_until"] = now + 10 * 60
+                _clear_banter_state(banter)
+                self._save_locked()
                 return None
             if phase == "generating" and now < claim_until:
                 return None
-            if phase in ("generating", "sending") and now >= claim_until:
+            if phase == "generating" and now >= claim_until:
                 # 租约过期只允许同一 next_bot 重试同一个 turn_index，绝不跳到下一位。
                 if self.logger:
                     self.logger.warning(
@@ -260,7 +281,7 @@ class BanterStateMixin:
             banter["claim_until"] = now + LIFE_BANTER_CLAIM_LEASE_SECONDS
             return self._save_locked()
 
-    def banter_turn_is_valid(self, bot_name, banter_id, now=None):
+    def banter_turn_is_valid(self, bot_name, banter_id, now=None, *, turn_index=None):
         now = _life_timestamp(now or time.time())
         with _CrossProcessFileLock(self.storage_path):
             if not self._reload_locked():
@@ -272,6 +293,7 @@ class BanterStateMixin:
                 banter["active"] and banter["banter_id"] == banter_id
                 and banter["next_bot"] == bot_name and banter["claim_bot"] == bot_name
                 and banter.get("turn_phase") == "generating"
+                and (turn_index is None or int(banter.get("speaker_index", -1)) == turn_index)
                 and int(banter.get("claim_turn_index", -1)) == int(banter.get("speaker_index", 0))
                 and int(banter.get("last_sent_index", -1)) == int(banter.get("speaker_index", 0)) - 1
             ):
@@ -300,7 +322,7 @@ class BanterStateMixin:
                 return False
             return True
 
-    def complete_banter_turn(self, bot_name, banter_id, line, now=None, turn_index=None):
+    def complete_banter_turn(self, bot_name, banter_id, line, now=None, turn_index=None, *, stop_after_turn=False, important=False):
         """仅在当前台词的 QQ 发送调用成功返回后提交，并开放下一条台词。"""
         now = _life_timestamp(now or time.time())
         if bot_name not in ("香子兰", "巧克力") or not isinstance(line, str) or not line.strip():
@@ -330,10 +352,13 @@ class BanterStateMixin:
             # 只有发送函数成功返回后才会调用此方法；提交该序号的发送确认。
             banter["last_sent_index"] = turn_index
             # 自主对话只追加真实的角色发言，不伪造 user 消息。
-            self._history.append({
+            entry = {
                 "role": "assistant", "bot_name": bot_name,
-                "content": line.strip(), "source": "autonomous",
-            })
+                "content": line.strip(), "source": "autonomous", **stamp_fields(now),
+            }
+            if important is True and not stop_after_turn:
+                entry["important"] = True
+            self._history.append(entry)
             self.last_group_turn_at = now
             banter["last_line"] = line.strip()[:800]
 
@@ -357,7 +382,7 @@ class BanterStateMixin:
             banter["turn_phase"] = "idle"
             banter["retry_count"] = 0
 
-            if banter.get("cancel_requested") or banter["turns_remaining"] <= 0:
+            if stop_after_turn or banter.get("cancel_requested") or banter["turns_remaining"] <= 0:
                 banter["cooldown_until"] = now + random.uniform(
                     LIFE_BANTER_COOLDOWN_MIN_SECONDS, LIFE_BANTER_COOLDOWN_MAX_SECONDS
                 )
@@ -374,7 +399,7 @@ class BanterStateMixin:
                 )
             return self._save_locked()
 
-    def release_banter_turn(self, bot_name, banter_id, now=None):
+    def release_banter_turn(self, bot_name, banter_id, now=None, *, turn_index=None):
         now = _life_timestamp(now or time.time())
         with _CrossProcessFileLock(self.storage_path):
             if not self._reload_locked():
@@ -382,7 +407,13 @@ class BanterStateMixin:
             banter = self._runtime_state["banter"]
             if not banter["active"] or banter["banter_id"] != banter_id or banter["claim_bot"] != bot_name:
                 return False
-            if banter.get("cancel_requested"):
+            if turn_index is not None and banter.get("claim_turn_index") != turn_index:
+                return False
+            if banter.get("cancel_requested") or banter.get("turn_phase") == "sending":
+                # A send error is ambiguous: QQ might have accepted the message.
+                # Stop rather than retry an already-attempted logical reply.
+                if banter.get("turn_phase") == "sending":
+                    banter["cooldown_until"] = now + 10 * 60
                 _clear_banter_state(banter)
                 return self._save_locked()
             banter["retry_count"] += 1

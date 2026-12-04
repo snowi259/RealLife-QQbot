@@ -159,21 +159,22 @@ async def _command_image(ctx, args):
     return "香子兰和巧克力的识图功能：{}（文字及 Unicode Emoji 不受影响）".format("已开启" if enabled else "已关闭")
 
 
-@command_router.register("/r", "立即触发当前时间的话题随机对话")
+@command_router.register("/r", "立即触发自主对话；/r 话题 可指定任意话题")
 async def _command_random_banter(ctx, args):
-    if args:
-        return "用法：/r"
+    topic = args.strip()
+    if len(topic) > 200:
+        return "自定义话题请控制在200字符以内。"
     if ctx.chat_kind != "群聊" or ctx.message is None or not getattr(ctx.message, "group_openid", None):
         return "/r 仅支持在 QQ 群聊中使用。"
 
     now = time.time()
     try:
-        topic_pool = await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
+        topic_pool = None if topic else await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
         topic_config = await asyncio.to_thread(load_random_chat_config, RANDOM_CHAT_CONFIG_FILE)
         time_context = build_time_context(now, LIFE_TIMEZONE)
         task = await asyncio.to_thread(
             shared_memory.context_memory.maybe_start_banter,
-            now, 0.0, ctx.bot_name, topic_pool, topic_config, time_context, True,
+            now, 0.0, ctx.bot_name, topic_pool, topic_config, time_context, True, topic,
         )
         if task:
             logger.info(
@@ -181,15 +182,16 @@ async def _command_random_banter(ctx, args):
                 ctx.bot_name, task.get("topic_title"), task.get("topic_subtopic_id"),
                 time_context.get("formatted", ""),
             )
-            return "已触发当前时间的随机对话喵！话题：{}。香子兰和巧克力马上开始～".format(
+            return "已触发自主对话喵！话题：{}。香子兰和巧克力马上开始～".format(
                 task.get("topic_title") or "今日随机话题"
             )
 
         snapshot = await asyncio.to_thread(shared_memory.context_memory.get_life_snapshot)
         if snapshot.get("manual_banter_pending"):
+            label = "指定话题：{}".format(topic) if topic else "随机话题"
             if snapshot.get("banter", {}).get("active"):
-                return "收到喵！当前正在收尾的发言完成后，就会立即开始新的随机对话。"
-            return "收到喵！正在同步两只猫娘的群聊状态，随后就会立即开始随机对话。"
+                return "收到喵！当前发言收尾后开始新的对话（{}）。".format(label)
+            return "收到喵！等待两只猫娘的群聊状态同步后开始对话（{}）。".format(label)
         if snapshot.get("banter", {}).get("active"):
             return "两只猫娘已经在自主聊天中了喵！"
         for name in ("香子兰", "巧克力"):

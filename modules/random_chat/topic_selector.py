@@ -83,7 +83,7 @@ def load_random_chat_config(path: Any) -> Dict[str, Any]:
     if not isinstance(dedup, dict):
         raise ValueError("dedup 必须是对象")
     if dedup.get("method", "subtopic_id") != "subtopic_id":
-        raise ValueError("当前版本仅支持 subtopic_id 精确去重")
+        raise ValueError("V2.1 仅支持 subtopic_id 精确去重")
     message_count = payload.get("message_count", {})
     if not isinstance(message_count, dict):
         raise ValueError("message_count 必须是对象")

@@ -3,26 +3,23 @@ from pathlib import Path
 import json
 import re
 import requests
-from modules import runtime
+from modules import runtime, settings
+from modules.api.client import make_payload, provider_for, image_supported
+from modules.cache.statistics import log_usage
+from modules.cache.prefix import log_prefix
+from modules.context.builder import memory_sections, inject_memory, log_injection
+from modules.context.budget import input_budget, size_messages
+from modules.memory_bank.temporal import record_date
+from datetime import datetime
 from modules import memory as shared_memory
 import time
-from modules.emotion import _extract_emotion_score, _parse_score_only
+from modules.emotion import _extract_emotion_details, _parse_score_only
 from modules.logger import _log_text, logger
-from modules.prompts import (
-    ADMIN_MODE_PROMPT,
-    AUTONOMOUS_CHAT_CONTEXT_PROMPT,
-    EMOTION_OUTPUT_PROTOCOL_PROMPT,
-    EMOTION_RECOVERY_CONTEXT_PROMPT,
-    EMOTION_RECOVERY_OUTPUT_PROMPT,
-    EMOTION_RECOVERY_SYSTEM_PROMPT,
-    GROUP_CHAT_CONTEXT_PROMPT,
-    GROUP_HISTORY_CONTEXT_PROMPT,
-    IMAGE_ONLY_USER_MESSAGE,
-    SINGLE_SPEAKER_RETRY_PROMPT,
-    _build_followup_guidance,
-    _emotion_axis_context,
-)
-from modules.settings import DEEPSEEK_API_URL, DEEPSEEK_BASE_URL, ENABLE_THINKING, MAX_COMPLETION_TOKENS, MODEL, REQUEST_TIMEOUT_SECONDS, TEMPERATURE
+from modules.prompts import (ADMIN_MODE_PROMPT, EMOTION_AXIS_RULES, _build_followup_guidance, _emotion_axis_context,
+    GROUP_HISTORY_CONTEXT_PROMPT, GROUP_CHAT_CONTEXT_PROMPT, AUTONOMOUS_CHAT_CONTEXT_PROMPT,
+    SINGLE_SPEAKER_RETRY_PROMPT, EMOTION_OUTPUT_PROTOCOL_PROMPT, EMOTION_OUTPUT_REMINDER_PROMPT,
+    EMOTION_RECOVERY_SYSTEM_PROMPT, EMOTION_RECOVERY_OUTPUT_PROMPT, IMAGE_ONLY_USER_MESSAGE)
+from modules.settings import API_URL, API_BASE_URL, ENABLE_THINKING, MAX_COMPLETION_TOKENS, MODEL, REQUEST_TIMEOUT_SECONDS, TEMPERATURE
 
 # ============================================================
 # 6. DeepSeek API 调用（同步请求，由 asyncio.to_thread 执行）
@@ -85,6 +82,8 @@ def _build_shared_group_input(history, current_text, admin_mode=False, current_l
             speaker = item.get("username")
             speaker = speaker.strip() if isinstance(speaker, str) and speaker.strip() else "主人"
             record = {"身份": "真人", "说话者": speaker[:40], "内容": content}
+        if settings.MEMORY_ENABLED and (day:=record_date(item)) is not None:
+            record["对话日期"] = day.isoformat()
         records.append(record)
 
     if not records:
@@ -93,13 +92,13 @@ def _build_shared_group_input(history, current_text, admin_mode=False, current_l
         return current_text or IMAGE_ONLY_USER_MESSAGE
 
     return (
-        GROUP_HISTORY_CONTEXT_PROMPT
-        + "\n<past_dialogue_json>\n"
+        GROUP_HISTORY_CONTEXT_PROMPT + "\n<past_dialogue_json>\n"
         + json.dumps(records, ensure_ascii=False, separators=(",", ":"))
         + "\n</past_dialogue_json>\n\n"
         + str(current_label or "主人此刻对你说") + "：\n"
         + (current_text or IMAGE_ONLY_USER_MESSAGE)
     )
+
 
 
 # ============================================================
@@ -151,37 +150,40 @@ def _find_first_reply_for_same_turn(history, current_text, self_bot_name, storag
 
 
 def _deepseek_text(messages, request_context, user_text,
-                   max_tokens=MAX_COMPLETION_TOKENS, temperature=TEMPERATURE):
-    """复用原本正常工作的 DeepSeek 普通文本接口，不发送 response_format。"""
-    headers = {
-        "Authorization": "Bearer {}".format(runtime.BOT_DEEPSEEK_API_KEY),
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": MODEL,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": False,
-        # DeepSeek 当前文档中的思考模式格式；false 时明确关闭思考模式。
-        "thinking": {"type": "enabled" if ENABLE_THINKING else "disabled"},
-    }
+                   max_tokens=MAX_COMPLETION_TOKENS, temperature=TEMPERATURE,
+                   *, api_key=None, model=None, base_url=None, provider=None, actor=None, thinking=None):
+    """Same HTTP/response path; memory has explicit independent credentials."""
+    model = model if model is not None else MODEL
+    base_url = base_url if base_url is not None else API_BASE_URL
+    endpoint = base_url if base_url.endswith('/chat/completions') else base_url.rstrip('/') + '/chat/completions'
+    actor = actor or runtime.BOT_NAME
+    if actor == '记忆库' and not api_key:
+        raise RuntimeError('缺少独立记忆 API Token')
+    key = runtime.BOT_DEEPSEEK_API_KEY if api_key is None else api_key
+    provider = provider or provider_for(model,base_url,settings.API_PROVIDER)
+    thinking = ENABLE_THINKING if thinking is None else thinking
+    headers = {'Authorization': 'Bearer {}'.format(key), 'Content-Type': 'application/json'}
+    payload = make_payload(model,messages,temperature,max_tokens,thinking,provider)
+    budget = input_budget(model,max_tokens)
+    # For text-only calls guard known model limits. Image base64 is not a text token count.
+    if budget and not any(isinstance(m.get('content'),list) for m in messages) and size_messages(messages)>budget:
+        raise RuntimeError('请求超过模型保守输入预算，请缩短消息或切换长上下文模型')
 
     started_at = time.perf_counter()
     logger.info(
         "DeepSeek API 请求开始 | context=%s | model=%s | endpoint=%s | timeout=%ss | thinking=%s | input_chars=%s | request_messages=%s",
         request_context,
-        MODEL,
-        DEEPSEEK_API_URL.replace(DEEPSEEK_BASE_URL, ""),
+        model,
+        endpoint.replace(base_url, ""),
         REQUEST_TIMEOUT_SECONDS,
-        ENABLE_THINKING,
+        thinking,
         len(user_text),
         max(0, len(messages) - 1),
     )
 
     try:
         response = requests.post(
-            DEEPSEEK_API_URL,
+            endpoint,
             headers=headers,
             json=payload,
             timeout=REQUEST_TIMEOUT_SECONDS,
@@ -243,6 +245,9 @@ def _deepseek_text(messages, request_context, user_text,
     if not isinstance(data, dict):
         raise RuntimeError("DeepSeek API 返回了非预期的 JSON 类型：{}".format(type(data).__name__))
 
+    if settings.CACHE_ENABLED:
+        log_usage(data.get("usage"),model,actor,request_context)
+
     choices = data.get("choices")
     answer = ""
     finish_reason = None
@@ -268,7 +273,7 @@ def _deepseek_text(messages, request_context, user_text,
     if not answer:
         logger.error(
             "DeepSeek API 响应中没有可用文本 | context=%s | response_keys=%s | finish_reason=%s | model=%s",
-            request_context, list(data.keys()), finish_reason, MODEL,
+            request_context, list(data.keys()), finish_reason, model,
         )
         raise RuntimeError(
             "DeepSeek API 已返回响应，但没有可用文本；finish_reason={}，请检查模型及 API 响应。".format(
@@ -285,41 +290,82 @@ def _deepseek_text(messages, request_context, user_text,
     return answer
 
 
-def _recover_emotion_score(previous_score, chat_messages, reply, request_context, user_text):
-    """Request a missing numeric emotion value without changing the generated reply."""
-    prompt = EMOTION_RECOVERY_SYSTEM_PROMPT + _emotion_axis_context(previous_score)
-    context_text = [
-        EMOTION_RECOVERY_CONTEXT_PROMPT,
-        "<role_context>",
-        runtime.SYSTEM_PROMPT,
-        "</role_context>",
-        "<turn_context>",
-    ]
+def _emotion_character_evidence():
+    """Custom personas have no stock line prefixes; retain their evidence."""
+    return runtime.SYSTEM_PROMPT
+
+
+def _recover_emotion_score(previous_score, chat_messages, reply, request_context, user_text,
+                           *, history=None, group_mode=False, summary="", recalls="",
+                           paired_first_reply=None, life_prompt="", input_label="主人此刻对你说",
+                           admin_prompt=""):
+    """Judge the actual retained reply, using compact evidence rather than another chat prompt."""
+    prompt = (EMOTION_RECOVERY_SYSTEM_PROMPT + "\n角色：" + runtime.BOT_NAME + "\n"
+              + _emotion_character_evidence() + "\n\n" + EMOTION_AXIS_RULES
+              + "\n" + EMOTION_RECOVERY_OUTPUT_PROMPT)
+    if settings.CACHE_ENABLED:
+        log_prefix(prompt, runtime.BOT_NAME, request_context + "/emotion_score")
+    # History already passed the original input budget. Do not re-read SQLite or group history.
+    recent = list(history or []) if group_mode else []
+    if recent and recent[-1].get("role") == "user" and recent[-1].get("content") == user_text:
+        recent.pop()
+    recent = recent[-4:]
+    if not group_mode:
+        recent = [m for m in chat_messages[1:-1] if isinstance(m.get("content"), str)][-4:]
+    current = _format_admin_user_command(user_text) if admin_prompt else user_text
+    # Keep the original identities and literal evidence, without reusing the long
+    # chat-task wrapper or encoding an entire JSON history as a second JSON string.
+    records = []
+    for item in recent:
+        role, text = item.get("role"), item.get("content")
+        if role not in ("user", "assistant") or not isinstance(text, str) or not text.strip():
+            continue
+        if role == "assistant" and group_mode:
+            text, _ = _single_speaker_prefix(text)
+            if not text:
+                continue
+        speaker = (item.get("bot_name") or "未知角色") if role == "assistant" and group_mode else (item.get("username") or "主人") if role == "user" else runtime.BOT_NAME
+        records.append([role, speaker, text])
+    evidence_data = {"上一轮情感数值": previous_score, "当前互动类型": input_label,
+                     "当前消息": current, "最近对话": records, "本轮实际生成的角色台词": reply}
+    if life_prompt:
+        evidence_data["当前生活状态"] = life_prompt
+    if paired_first_reply:
+        evidence_data["另一位刚才的台词"] = paired_first_reply
+    if admin_prompt:
+        evidence_data["管理模式"] = True
+    if summary:
+        evidence_data["近期剧情摘要"] = summary
+    if recalls:
+        try:
+            evidence_data["相关长期记忆"] = json.loads(recalls)
+        except ValueError:
+            evidence_data["相关长期记忆"] = recalls
     images = []
     for item in chat_messages[1:]:
-        content = item["content"]
-        if isinstance(content, str):
-            context_text.append(content)
-        elif isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict) and part.get("type") == "text":
-                    context_text.append(part["text"])
-                elif isinstance(part, dict) and part.get("type") == "image_url":
-                    images.append(part)
-    context_text += [
-        "</turn_context>",
-        "<generated_reply>",
-        reply,
-        "</generated_reply>",
-        EMOTION_RECOVERY_OUTPUT_PROMPT,
-    ]
-    user_content = "\n".join(context_text)
+        if isinstance(item.get("content"), list):
+            images.extend(part for part in item["content"] if isinstance(part, dict) and part.get("type") == "image_url")
+
+    def build_evidence():
+        content = json.dumps(evidence_data, ensure_ascii=False, separators=(",", ":"))
+        return [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
+
+    evidence = build_evidence()
+    budget = input_budget(MODEL, 256)
+    # Optional material can be omitted under a model's hard budget, never truncate the current turn.
+    if budget:
+        for key in ("相关长期记忆", "近期剧情摘要"):
+            if size_messages(evidence) > budget and key in evidence_data:
+                evidence_data.pop(key)
+                evidence = build_evidence()
+        while records and size_messages(evidence) > budget:
+            records.pop(0)
+            evidence = build_evidence()
     if images:
-        user_content = [{"type": "text", "text": user_content}] + images
-    evidence = [{"role": "system", "content": prompt}, {"role": "user", "content": user_content}]
+        evidence[-1]["content"] = [{"type": "text", "text": evidence[-1]["content"]}] + images
     try:
         raw = _deepseek_text(evidence, request_context + "/emotion_score", user_text,
-                             max_tokens=256, temperature=0.3)
+                             max_tokens=256, temperature=0.3, thinking=False)
         score = _parse_score_only(raw)
         if score is not None:
             return score
@@ -327,6 +373,7 @@ def _recover_emotion_score(previous_score, chat_messages, reply, request_context
     except RuntimeError as exc:
         logger.warning("DeepSeek 补取情感数值失败 | context=%s | error=%s", request_context, str(exc)[:200])
     return None
+
 
 def _get_admin_mode_prompt():
     """每一轮重新读取共享开关；关闭时返回空字符串。"""
@@ -351,34 +398,54 @@ def call_deepseek(
 ):
     """普通文本回复 + 隐藏分数标记；每轮优先只调用一次 DeepSeek。"""
     prompt = runtime.SYSTEM_PROMPT
+    fixed_output = "\n" + EMOTION_OUTPUT_PROTOCOL_PROMPT
+    if settings.CACHE_ENABLED:
+        prompt += "\n\n" + EMOTION_AXIS_RULES + fixed_output
+        log_prefix(prompt, runtime.BOT_NAME, request_context)
     if group_mode:
-        prompt += "\n\n" + (
-            AUTONOMOUS_CHAT_CONTEXT_PROMPT
-            if input_label == "当前自主聊天任务"
-            else GROUP_CHAT_CONTEXT_PROMPT
-        )
-        if paired_first_reply:
-            prompt += _build_followup_guidance(paired_first_reply)
+        prompt += "\n\n" + (AUTONOMOUS_CHAT_CONTEXT_PROMPT if input_label == "当前自主聊天任务" else GROUP_CHAT_CONTEXT_PROMPT) + "\n角色：" + runtime.BOT_NAME
+    if group_mode and paired_first_reply:
+        prompt += _build_followup_guidance(paired_first_reply)
     if life_prompt:
         prompt += "\n\n" + str(life_prompt).strip()
     if _single_voice_retry:
-        prompt += "\n\n" + SINGLE_SPEAKER_RETRY_PROMPT
+        prompt += "\n" + SINGLE_SPEAKER_RETRY_PROMPT
 
-    prompt += _emotion_axis_context(emotion_score)
-    prompt += "\n\n" + EMOTION_OUTPUT_PROTOCOL_PROMPT
-    # 追加用户配置的模式字符串；模式状态与提示词内容分离。
+    if settings.CACHE_ENABLED:
+        prompt += "\n你的上一轮情感数值是：{:+d}。".format(emotion_score)
+    else:
+        prompt += _emotion_axis_context(emotion_score) + fixed_output
+    # 置于原有提示词之后，明确本轮行为模式；原有系统提示词字符串完全不变。
     admin_prompt = _get_admin_mode_prompt()
     if admin_prompt:
         prompt += admin_prompt
         logger.info("本轮已启用无条件执行模式 | bot=%s | context=%s", runtime.BOT_NAME, request_context)
     messages = [{"role": "system", "content": prompt}]
+    reminder = "\n\n" + EMOTION_OUTPUT_REMINDER_PROMPT
+    history, summary, recalls = [], "", ""
     if group_mode:
-        # 关键修复：将有说话者标记的历史放在一个数据段里，
-        # 当前真人消息保持为唯一的本轮 user 输入，而不是把其他 Bot 冒充 user。
-        messages.append({
-            "role": "user",
-            "content": _build_shared_group_input(conversation_history, user_text, admin_mode=bool(admin_prompt), current_label=input_label),
-        })
+        history = list(conversation_history or [])
+        memory_trace = {}
+        summary, recalls = memory_sections(user_text, history, memory_trace, autonomous=input_label == "当前自主聊天任务")
+        date_context = "【当前本地日期】" + datetime.now(settings.LIFE_TIMEZONE).date().isoformat() + "\n" if settings.MEMORY_ENABLED else ""
+        def build_user():
+            return {"role":"user", "content":date_context + inject_memory(_build_shared_group_input(history,user_text,admin_mode=bool(admin_prompt),current_label=input_label), summary, recalls) + reminder}
+        messages.append(build_user())
+        budget = input_budget(MODEL, MAX_COMPLETION_TOKENS)
+        if budget:
+            # Drop optional memory first, then oldest complete history units. Never trim current input or paired guidance.
+            if size_messages(messages)>budget and recalls:
+                recalls=''; messages[-1]=build_user()
+            if size_messages(messages)>budget and summary:
+                summary=''; messages[-1]=build_user()
+            while size_messages(messages)>budget and len(history)>1:
+                history.pop(0)
+                if len(history)>1 and history[0].get('role')=='assistant' and history[0].get('source')!='autonomous':
+                    history.pop(0)
+                messages[-1]=build_user()
+            if size_messages(messages)>budget:
+                raise RuntimeError('当前消息和必要提示词超过模型输入预算')
+        log_injection(memory_trace, summary, recalls, request_context)
     elif conversation_history:
         # 私聊维持原有行为：不读取群聊记忆，保留当前 user 内容。
         for item in conversation_history:
@@ -397,8 +464,14 @@ def call_deepseek(
         else:
             messages.append({"role": "user", "content": _format_admin_user_command(user_text)})
 
+    if not group_mode:
+        if messages[-1]["role"] == "user":
+            messages[-1]["content"] += reminder
+        else:
+            messages.append({"role": "user", "content": reminder.strip()})
+
     # 视觉请求只修改当前 user 消息：历史 JSON 只含文本，不含 Base64。
-    if image_data_urls:
+    if image_data_urls and image_supported(MODEL):
         if not messages or messages[-1]["role"] != "user":
             messages.append({"role": "user", "content": user_text or IMAGE_ONLY_USER_MESSAGE})
         current_text = messages[-1]["content"]
@@ -408,7 +481,8 @@ def call_deepseek(
         messages[-1]["content"] = mixed_content
 
     answer = _deepseek_text(messages, request_context, user_text)
-    reply, next_score = _extract_emotion_score(answer)
+    reply, next_score, label_reason = _extract_emotion_details(answer)
+    logger.info("情感标签解析 | context=%s | bot=%s | status=%s", request_context, runtime.BOT_NAME, label_reason)
     if not reply:
         # 数字单独返回不能当作聊天台词；重新生成一次正常台词。
         if not _single_voice_retry:
@@ -440,10 +514,15 @@ def call_deepseek(
                 return "（轻轻歪头）主人，可以再说一遍吗喵~", None
             # 被截去的多人台词可能影响原判定，仅按实际保留的台词重新询问模型。
             next_score = None
+            label_reason = "multispeaker_discard"
+            logger.info("情感标签废弃 | context=%s | bot=%s | status=%s", request_context, runtime.BOT_NAME, label_reason)
     if next_score is None:
-        logger.warning("DeepSeek 未提供有效情感标签，单独补取数字 | context=%s | bot=%s", request_context, runtime.BOT_NAME)
+        logger.warning("DeepSeek 未提供有效情感标签，单独补取数字 | context=%s | bot=%s | reason=%s", request_context, runtime.BOT_NAME, label_reason)
         next_score = _recover_emotion_score(
-            emotion_score, messages, reply, request_context, user_text
+            emotion_score, messages, reply, request_context, user_text,
+            history=history, group_mode=group_mode, summary=summary, recalls=recalls,
+            paired_first_reply=paired_first_reply, life_prompt=life_prompt,
+            input_label=input_label, admin_prompt=admin_prompt,
         )
     return reply, next_score
 

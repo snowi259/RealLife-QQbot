@@ -8,7 +8,7 @@ from modules.prompts import CHOCOLA_SYSTEM_PROMPT, VANILLA_SYSTEM_PROMPT
 from modules.qq.client import MyClient
 from modules.settings import CHOCOLA_APP_ID, CHOCOLA_APP_SECRET, CHOCOLA_DEEPSEEK_API_KEY, CONTEXT_HISTORY_LIMIT, CONTEXT_MEMORY_FILE, ENABLE_THINKING, MODEL, VANILLA_APP_ID, VANILLA_APP_SECRET, VANILLA_DEEPSEEK_API_KEY
 
-def _run_bot(role: str, shared_reply_gate):
+def _run_bot(role: str, shared_reply_gate, memory_wakeup=None, shared_reply_failure=None):
     """子进程入口：每个 QQ 应用和 DeepSeek Token 独立，共用回复协调锁。"""
     if role == "vanilla":
         runtime.BOT_NAME = "香子兰"
@@ -34,6 +34,9 @@ def _run_bot(role: str, shared_reply_gate):
     intents = botpy.Intents(public_messages=True)
     client = MyClient(intents=intents)
     client._shared_reply_gate = shared_reply_gate
+    client._shared_reply_failure = shared_reply_failure
+    from modules.memory import context_memory
+    context_memory._memory_wakeup = memory_wakeup
     try:
         # 监听 GROUP_AT_MESSAGE_CREATE 与已授权的 GROUP_MESSAGE_CREATE；
         # 两个 Bot 都能收到无 @ 消息，但机器人自身发言会被 author.bot 过滤。
@@ -66,6 +69,34 @@ def main():
     if VANILLA_APP_ID == CHOCOLA_APP_ID:
         raise SystemExit("香子兰和巧克力不能使用相同的 QQ APP_ID，请填写两套独立凭据。")
 
+    from modules.api.client import provider_for
+    try:
+        provider_for(settings.MODEL,settings.API_BASE_URL,settings.API_PROVIDER)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    from modules.memory import context_memory
+    logger.info('存储路径 | history=%s | database=%s | recovery=%s',
+                settings.CONTEXT_MEMORY_FILE.resolve(), settings.MEMORY_DATABASE_FILE.resolve(),
+                str(settings.CONTEXT_MEMORY_FILE.resolve()) + '.recovery.bak')
+    try:
+        count, archive_id = context_memory.prepare_startup()
+        logger.info('历史档案安全检查通过 | records=%s | archive_id=%s', count, archive_id)
+    except Exception as exc:
+        logger.error('历史档案安全检查失败，禁止启动两个 Bot | error=%s', exc)
+        return 1
+    memory_ready = False
+    if settings.MEMORY_ENABLED:
+        try:
+            from modules.memory_bank.storage import initialize
+            initialize()
+            memory_ready = bool(settings.MEMORY_API_KEY)
+            if not settings.MEMORY_API_KEY:
+                logger.warning('缺少 MEMORY_API_KEY；记忆整理暂停，聊天继续')
+            elif settings.MEMORY_API_KEY in (VANILLA_DEEPSEEK_API_KEY,CHOCOLA_DEEPSEEK_API_KEY):
+                logger.warning('MEMORY_API_KEY 与聊天 Token 相同；如需独立计费请配置独立 Key')
+        except Exception as exc:
+            logger.warning('记忆库初始化失败，正常聊天继续 | error_type=%s',type(exc).__name__)
+
     logger.info(
         "双 QQ Bot 启动 | vanilla=香子兰 | chocola=巧克力 | model=%s | thinking=%s | "
         "group_context_limit=%s | group_context_file=%s | private_memory=disabled",
@@ -78,18 +109,36 @@ def main():
     # 保留原有双 Bot 群聊路由：每个进程独立判断是否应答，共用同一把锁串行化生成与发送。
     # 新主人消息只更新共享 last_human_message_id，使旧等待请求失效，不另建回复队列。
     shared_reply_gate = ctx.Lock()
+    # Failure marker has no independent lock: all reads/writes hold shared_reply_gate.
+    shared_reply_failure = ctx.Array("c", 512, lock=False)
+    memory_wakeup = ctx.Event() if memory_ready else None
+    memory_stop = ctx.Event() if memory_ready else None
+    memory_process = None
+    if memory_ready:
+        from modules.memory_bank.scheduler import run_memory_worker
+        memory_process = ctx.Process(target=run_memory_worker, args=(count, memory_wakeup, memory_stop), name="记忆库", daemon=True)
     workers = [
-        ctx.Process(target=_run_bot, args=("vanilla", shared_reply_gate), name="香子兰", daemon=True),
-        ctx.Process(target=_run_bot, args=("chocola", shared_reply_gate), name="巧克力", daemon=True),
+        ctx.Process(target=_run_bot, args=("vanilla", shared_reply_gate, memory_wakeup, shared_reply_failure), name="香子兰", daemon=True),
+        ctx.Process(target=_run_bot, args=("chocola", shared_reply_gate, memory_wakeup, shared_reply_failure), name="巧克力", daemon=True),
     ]
     started = []
     try:
+        if memory_process is not None:
+            try:
+                memory_process.start()
+            except Exception:
+                logger.exception('独立记忆进程启动失败；聊天继续')
+                memory_process = None
         for worker in workers:
             worker.start()
             started.append(worker)
             logger.info("已启动子进程 | name=%s | pid=%s", worker.name, worker.pid)
         # 保持父进程存活；其中一个 Bot 异常退出则同时关闭另一位，避免半在线。
         while True:
+            if memory_process is not None and not memory_process.is_alive():
+                logger.error('独立记忆进程异常退出 | exit_code=%s | 聊天继续，重启项目可重建队列',memory_process.exitcode)
+                memory_process.join()
+                memory_process = None
             for worker in started:
                 worker.join(timeout=0.5)
                 if not worker.is_alive():
@@ -101,6 +150,9 @@ def main():
         logger.info("收到 Ctrl+C，正在同时停止两个 QQ Bot")
         return 0
     finally:
+        if memory_stop is not None:
+            memory_stop.set()
+            memory_wakeup.set()
         for worker in started:
             if worker.is_alive():
                 worker.terminate()
@@ -109,5 +161,13 @@ def main():
             if worker.is_alive() and hasattr(worker, "kill"):
                 worker.kill()
                 worker.join(timeout=2)
+        if memory_process is not None:
+            memory_process.join(timeout=2)
+            if memory_process.is_alive():
+                memory_process.terminate()
+                memory_process.join(timeout=5)
+                if memory_process.is_alive() and hasattr(memory_process, 'kill'):
+                    memory_process.kill()
+                    memory_process.join(timeout=2)
         logger.info("两个 QQ Bot 的子进程已结束")
 

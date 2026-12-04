@@ -62,14 +62,20 @@ VANILLA_DEEPSEEK_API_KEY = os.getenv("VANILLA_DEEPSEEK_API_KEY", "").strip()
 CHOCOLA_DEEPSEEK_API_KEY = os.getenv("CHOCOLA_DEEPSEEK_API_KEY", "").strip()
 
 
-DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip().rstrip("/")
-MODEL = os.getenv("MODEL", "deepseek-flash").strip()
+MODEL = os.getenv("MODEL", "deepseek-chat").strip()
+API_PROVIDER = os.getenv("API_PROVIDER", "auto").strip().lower()
+_default_base = "https://dashscope.aliyuncs.com/compatible-mode/v1" if MODEL.startswith("qwen-") else "https://api.deepseek.com"
+API_BASE_URL = (os.getenv("API_BASE_URL") or os.getenv("DEEPSEEK_BASE_URL") or _default_base).strip().rstrip("/")
+API_URL = API_BASE_URL if API_BASE_URL.endswith("/chat/completions") else API_BASE_URL + "/chat/completions"
 ENABLE_THINKING = os.getenv("ENABLE_THINKING", "false").strip().lower() in {"1", "true", "yes", "on"}
-
-if DEEPSEEK_BASE_URL.endswith("/chat/completions"):
-    DEEPSEEK_API_URL = DEEPSEEK_BASE_URL
-else:
-    DEEPSEEK_API_URL = DEEPSEEK_BASE_URL + "/chat/completions"
+CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+MEMORY_ENABLED = os.getenv("MEMORY_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+MEMORY_API_KEY = os.getenv("MEMORY_API_KEY", "").strip()
+MEMORY_MODEL = os.getenv("MEMORY_MODEL", "same").strip()
+if MEMORY_MODEL in ("", "same"):
+    MEMORY_MODEL = MODEL
+MEMORY_API_BASE_URL = (os.getenv("MEMORY_API_BASE_URL") or API_BASE_URL).strip().rstrip("/")
+MEMORY_API_PROVIDER = os.getenv("MEMORY_API_PROVIDER", "auto").strip().lower()
 
 
 # ============================================================
@@ -151,3 +157,7 @@ LIFE_BANTER_ACTIVE_POLL_SECONDS = 1
 RANDOM_TOPIC_POOL_FILE = PROJECT_DIR / "config" / "random_topics.json"
 RANDOM_CHAT_CONFIG_FILE = PROJECT_DIR / "config" / "random_chat_config.json"
 
+
+MEMORY_DATABASE_FILE = PROJECT_DIR / (os.getenv("MEMORY_DATABASE_FILE") or "data/memory_bank.sqlite3")
+MEMORY_EXTRACT_BATCH_SIZE = _read_int_env("MEMORY_EXTRACT_BATCH_SIZE", 30)
+MEMORY_RETRIEVAL_LIMIT = min(5, _read_int_env("MEMORY_RETRIEVAL_LIMIT", 5))

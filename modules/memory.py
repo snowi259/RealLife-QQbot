@@ -5,6 +5,11 @@ import json
 import os
 import tempfile
 import time
+import shutil
+import uuid
+from modules import settings
+from modules.memory_bank import storage
+from modules.memory_bank.temporal import clean_time, stamp_fields
 from modules.emotion import _read_emotion_scores, _valid_emotion_score
 from modules.file_lock import _CrossProcessFileLock
 from modules.life.sleep import SleepMixin
@@ -41,6 +46,12 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
         # 用于已有的双 @ 接话判断，并非情感时间记录。
         self.last_group_turn_at = 0.0
         self._async_lock = None
+        self._memory_wakeup = None
+        self._archive_id = None
+        self._verified_history = None
+        self._archive_seen = False
+        self._backup_count = None
+        self._backup_id = None
         self._load_from_disk()
 
     def lock_for(self, session_key=None):
@@ -49,8 +60,13 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             self._async_lock = asyncio.Lock()
         return self._async_lock
 
-    def get_history(self, session_key=None):
-        """每次响应前重读共享文件，获取两个 Bot 的最新历史。"""
+    def get_history(self, session_key=None, *, require_fresh=False):
+        """回复路径严格读取最新已提交历史；其他调用保留旧版兼容行为。"""
+        if require_fresh:
+            with _CrossProcessFileLock(self.storage_path):
+                if not self._reload_locked():
+                    raise RuntimeError("共享历史读取失败，禁止基于旧快照生成回复")
+                return [dict(item) for item in self._history[-self.max_messages:]]
         self._load_from_disk()
         return [dict(item) for item in self._history[-self.max_messages:]]
 
@@ -161,7 +177,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 raise OSError("指令去重状态保存失败")
             return True
 
-    def add_turn(self, session_key, user_text, assistant_text, bot_name=None):
+    def add_turn(self, session_key, user_text, assistant_text, bot_name=None, *, user_timestamp=None, important=False, message_key=None):
         """在跨进程锁内追加一轮；始终保留 bot_name 以区分回复来源。"""
         if not isinstance(user_text, str) or not isinstance(assistant_text, str):
             raise TypeError("user_text 和 assistant_text 必须为字符串")
@@ -171,9 +187,19 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             with _CrossProcessFileLock(self.storage_path):
                 if not self._reload_locked():
                     return False
-                self._history.append({"role": "user", "content": user_text})
-                self._history.append({"role": "assistant", "bot_name": bot_name.strip(), "content": assistant_text})
-                self.last_group_turn_at = time.time()
+                now = time.time()
+                user_entry = {"role": "user", "content": user_text}
+                if user_timestamp is not None:
+                    clean_time(stamp_fields(user_timestamp), user_entry)
+                if isinstance(message_key, str) and message_key:
+                    user_entry["message_key"] = message_key
+                if not message_key or not any(r.get("role")=="user" and r.get("message_key")==message_key and r.get("content")==user_text for r in self._history[-128:]):
+                    self._history.append(user_entry)
+                assistant_entry = {"role": "assistant", "bot_name": bot_name.strip(), "content": assistant_text, **stamp_fields(now)}
+                if important is True:
+                    assistant_entry["important"] = True
+                self._history.append(assistant_entry)
+                self.last_group_turn_at = now
                 return self._save_locked()
         except (OSError, TimeoutError) as exc:
             if self.logger:
@@ -181,19 +207,10 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             return False
 
     def clear(self, session_key=None):
-        """清除全部共享群记忆，不区分 QQ 群及 Bot；当前版本未公开该指令。"""
-        try:
-            with _CrossProcessFileLock(self.storage_path):
-                if not self._reload_locked():
-                    return False
-                self._history = []
-                self.last_group_turn_at = 0.0
-                self._processed_command_ids = []
-                return self._save_locked()
-        except (OSError, TimeoutError) as exc:
-            if self.logger:
-                self.logger.exception("清除共享记忆失败 | file=%s | error=%s", self.storage_path, exc)
-            return False
+        """History is append-only; explicit offline recovery is required."""
+        if self.logger:
+            self.logger.error("禁止在线清空共享历史 | file=%s", self.storage_path)
+        return False
 
     def message_count(self, session_key=None):
         return len(self._history)
@@ -212,32 +229,72 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
 
     @staticmethod
     def _clean_messages(messages):
-        if not isinstance(messages, list):
-            raise ValueError("messages 应为数组")
-        cleaned = []
-        for item in messages:
-            if not isinstance(item, dict):
-                continue
-            role, content = item.get("role"), item.get("content")
-            if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
-                continue
-            entry = {"role": role, "content": content}
-            if role == "assistant":
-                if isinstance(item.get("bot_name"), str) and item["bot_name"].strip():
-                    entry["bot_name"] = item["bot_name"].strip()
-                if item.get("source") == "autonomous":
-                    entry["source"] = "autonomous"
-            else:
-                for key in ("username", "member_openid"):
-                    if isinstance(item.get(key), str) and item[key].strip():
-                        entry[key] = item[key]
-            cleaned.append(entry)
-        return cleaned
+        return storage.clean_history_rows(messages)
+
+    def prepare_startup(self):
+        """Before spawning bots, require a valid archive and persistent recovery copy."""
+        with _CrossProcessFileLock(self.storage_path):
+            backup = storage.recovery_path(self.storage_path)
+            if not os.path.lexists(self.storage_path) and backup.is_file():
+                saved = storage.read_archive(backup)
+                storage.archive_records(saved)
+                storage.archive_identity(saved)
+                fd, name = tempfile.mkstemp(prefix='.history_restore_', suffix='.tmp', dir=str(self.storage_path.parent))
+                try:
+                    with os.fdopen(fd, 'wb') as target, backup.open('rb') as source:
+                        shutil.copyfileobj(source, target)
+                        target.flush()
+                        os.fsync(target.fileno())
+                    os.replace(name, self.storage_path)
+                finally:
+                    if os.path.exists(name):
+                        os.unlink(name)
+                if self.logger:
+                    self.logger.info('主聊天历史缺失，已从恢复副本还原 | file=%s', self.storage_path)
+            if not self._reload_locked():
+                raise RuntimeError('历史读取/保护校验失败')
+            if not self.storage_path.is_file() or self._archive_id is None:
+                if not self._save_locked():
+                    raise OSError('历史档案初始化失败')
+            # A committed main write can survive a failed backup write. At startup
+            # do not launch until its redundant copy has caught up.
+            if not self._reload_locked():
+                raise RuntimeError('历史恢复副本初始化失败')
+            return len(self._history), self._archive_id
+
+    def _refresh_recovery_locked(self):
+        """Independent atomic copy; never truncate the last valid backup in-place."""
+        target = storage.recovery_path(self.storage_path)
+        fd, name = tempfile.mkstemp(prefix='.history_recovery_', suffix='.tmp', dir=str(target.parent))
+        try:
+            with os.fdopen(fd, 'wb') as backup:
+                with self.storage_path.open('rb') as source:
+                    shutil.copyfileobj(source, backup)
+                backup.flush()
+                os.fsync(backup.fileno())
+            os.replace(name, target)
+            self._sync_parent()
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+
+    def _sync_parent(self):
+        # Directory fsync on POSIX; Windows does not support directory handles here.
+        if os.name != 'nt':
+            fd = os.open(str(self.storage_path.parent), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
 
     def _reload_locked(self):
         """调用方持有文件锁；发现旧 sessions 自动迁移成扁平 messages。"""
         try:
             if not self.storage_path.is_file():
+                if (os.path.lexists(self.storage_path) or self._archive_seen
+                        or os.path.lexists(storage.recovery_path(self.storage_path))
+                        or os.path.lexists(str(self.storage_path) + ".v1.bak")):
+                    raise ValueError('已有历史档案缺失或路径异常，禁止初始化空历史')
                 self._history = []
                 self.last_group_turn_at = 0.0
                 self._admin_mode = False
@@ -245,6 +302,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 self._processed_command_ids = []
                 self._runtime_state = _default_life_runtime_state()
                 self._emotion_scores = self._load_legacy_scores()
+                self._verified_history = []
                 # 有旧独立分数时，即便尚无群历史，也完成一次持久化迁移。
                 legacy = self.storage_path.parent / "emotion_scores.json"
                 if legacy != self.storage_path and legacy.is_file():
@@ -254,10 +312,18 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                         self.logger.info("旧情感数值已合并到共享记忆 | file=%s", self.storage_path)
                 return True
             old_mtime = self.storage_path.stat().st_mtime
-            with self.storage_path.open("r", encoding="utf-8-sig") as file_obj:
-                payload = json.load(file_obj)
-            if not isinstance(payload, dict):
-                raise ValueError("共享记忆顶层必须是 JSON 对象")
+            payload = storage.read_archive(self.storage_path)
+            records = storage.archive_records(payload)
+            identity = storage.archive_identity(payload)
+            backup_count, backup_id = storage.validate_recovery(self.storage_path, payload, records)
+            if self._archive_id is not None and identity != self._archive_id:
+                raise ValueError('运行期间历史档案标识改变')
+            if self._verified_history is not None and (len(records) < len(self._verified_history) or records[:len(self._verified_history)] != self._verified_history):
+                raise ValueError('运行期间历史回退或被替换')
+            self._archive_seen = True
+            self._archive_id = identity
+            self._verified_history = records
+            self._backup_count, self._backup_id = backup_count, backup_id
             needs_migration = ("emotion_scores" not in payload or "last_group_turn_at" not in payload
                                or int(payload.get("version", 0) or 0) < self.FILE_VERSION)
             # 旧文件没有此键时默认为关闭；不把字符串 "false" 等值误判为开启。
@@ -278,13 +344,16 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             else:
                 scores = self._load_legacy_scores()
             if "messages" in payload:
-                self._history = self._clean_messages(payload["messages"])
+                self._history = list(records)
                 self._emotion_scores = scores
                 timestamp = payload.get("last_group_turn_at", old_mtime if self._history else 0.0)
                 # 该字段仅为原有双 @ 接话服务。无效时间不用于匹配。
                 if type(timestamp) not in (int, float) or not 0 <= timestamp < float("inf"):
                     timestamp = 0.0
                 self.last_group_turn_at = float(timestamp)
+                if backup_count != len(records) or backup_id != identity:
+                    self._refresh_recovery_locked()
+                    self._backup_count, self._backup_id = len(records), identity
                 if needs_migration:
                     if not self._save_locked():
                         return False
@@ -295,15 +364,12 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 raise ValueError("不支持的记忆格式：既无 messages 也无 sessions")
             # 旧数据无法凭 group OpenID 判断两个 Bot 的消息时间先后；
             # 保留每个旧组内的原顺序，再按 JSON 中的分组出现顺序拼接，不臆造时间戳。
-            combined = []
-            for messages in payload["sessions"].values():
-                combined.extend(self._clean_messages(messages))
+            combined = list(records)
             # 在原子改写之前创建一份原版备份；备份存在时永不覆盖。
             backup_path = Path(str(self.storage_path) + ".v1.bak")
             if not backup_path.exists():
                 with self.storage_path.open("rb") as source:
                     with backup_path.open("xb") as backup:
-                        import shutil
                         shutil.copyfileobj(source, backup)
                         backup.flush()
                         os.fsync(backup.fileno())
@@ -315,7 +381,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             if self.logger:
                 self.logger.info("已将旧版分组记忆迁移为全局消息流 | messages=%s | backup=%s", len(combined), backup_path)
             return True
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, storage.sqlite3.Error) as exc:
             if self.logger:
                 self.logger.exception("共享记忆加载失败，禁止覆盖原文件 | file=%s | error=%s", self.storage_path, exc)
             return False
@@ -325,9 +391,15 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
         parent = self.storage_path.parent
         temp_path = None
         try:
+            if self._verified_history is None or self._history[:len(self._verified_history)] != self._verified_history:
+                raise ValueError('拒绝非追加式历史写入')
+            appended = len(self._history) > len(self._verified_history)
+            storage.clean_history_rows(self._history[len(self._verified_history):])
+            archive_id = self._archive_id or uuid.uuid4().hex
             parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "version": self.FILE_VERSION,
+                "archive_id": archive_id,
                 "messages": self._history,
                 "emotion_scores": self._emotion_scores,
                 "last_group_turn_at": self.last_group_turn_at,
@@ -352,12 +424,33 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 raise
             os.replace(str(temp_path), str(self.storage_path))
             temp_path = None
+            # os.replace is the commit point. Do not report a failed chat commit
+            # after it has already succeeded; a failed backup is retried on load.
+            self._archive_seen = True
+            self._archive_id = archive_id
+            self._verified_history = list(self._history)
+            # Both bots publish only newly committed messages. The reader does not
+            # acquire the QQ reply gate and the notification carries no history data.
+            if appended and self._memory_wakeup is not None:
+                try:
+                    self._memory_wakeup.set()
+                except Exception:
+                    # The independent worker also checks periodically.
+                    pass
+            try:
+                self._sync_parent()
+                if self._backup_count != len(self._history) or self._backup_id != archive_id:
+                    self._refresh_recovery_locked()
+                    self._backup_count, self._backup_id = len(self._history), archive_id
+            except OSError as exc:
+                if self.logger:
+                    self.logger.error('历史已提交但恢复副本/目录同步失败，后续读取将复查 | file=%s | error=%s', self.storage_path, exc)
             try:
                 os.chmod(str(self.storage_path), 0o600)
             except OSError:
                 pass
             return True
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             if self.logger:
                 self.logger.exception("共享记忆文件写入失败 | file=%s | error=%s", self.storage_path, exc)
             return False

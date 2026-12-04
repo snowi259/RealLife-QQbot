@@ -107,17 +107,18 @@ def _normalize_life_runtime_state(raw):
         return state
     state["last_human_message_at"] = _life_timestamp(raw.get("last_human_message_at"))
     last_human_message_id = raw.get("last_human_message_id")
-    state["last_human_message_id"] = last_human_message_id[:128] if isinstance(last_human_message_id, str) else ""
+    state["last_human_message_id"] = last_human_message_id if isinstance(last_human_message_id, str) else ""
     raw_recent_human_ids = raw.get("recent_human_message_ids", [])
     if isinstance(raw_recent_human_ids, list):
         state["recent_human_message_ids"] = [
-            item[:128] for item in raw_recent_human_ids[-128:]
+            item for item in raw_recent_human_ids[-128:]
             if isinstance(item, str) and item.strip()
         ]
     if state["last_human_message_id"] and state["last_human_message_id"] not in state["recent_human_message_ids"]:
         state["recent_human_message_ids"].append(state["last_human_message_id"])
         state["recent_human_message_ids"] = state["recent_human_message_ids"][-128:]
-    state["manual_banter_pending"] = raw.get("manual_banter_pending") is True
+    pending = raw.get("manual_banter_pending")
+    state["manual_banter_pending"] = pending.strip()[:200] if isinstance(pending, str) and pending.strip() else pending is True
     raw_group_openids = raw.get("group_openids")
     if isinstance(raw_group_openids, dict):
         for name in ("香子兰", "巧克力"):
@@ -307,7 +308,7 @@ class LifeStateMixin:
         两个 Bot 进程共享 last_human_message_id。等待双 Bot 回复协调锁期间，
         如果主人又发了新消息，旧请求拿到锁后会被丢弃，不再调用 DeepSeek。
         """
-        message_id = str(message_id or "").strip()[:128]
+        message_id = str(message_id or "").strip()
         if not message_id:
             # 极少数没有 QQ message_id 的事件无法可靠比较，维持兼容行为。
             return True
@@ -322,7 +323,7 @@ class LifeStateMixin:
         now = _life_timestamp(now or time.time())
         if bot_name not in ("香子兰", "巧克力"):
             return False
-        message_id = str(message_id or "").strip()[:128]
+        message_id = str(message_id or "").strip()
         with _CrossProcessFileLock(self.storage_path):
             if not self._reload_locked():
                 return False

@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-
+.code-workspace
 # Runtime data and logs
 data/
 *.log
@@ -21,3 +21,16 @@ env/
 .idea/
 .DS_Store
 Thumbs.db
+
+# SQLite and history backups (including custom paths)
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.tmp

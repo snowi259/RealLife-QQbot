@@ -4,7 +4,7 @@ from modules.random_chat import build_time_context
 from modules.random_chat import load_random_chat_config
 from modules.random_chat import load_topic_pool
 import random
-from modules import runtime
+from modules import runtime, settings
 from modules import memory as shared_memory
 import time
 from modules.logger import logger
@@ -24,10 +24,11 @@ class LifeSchedulerMixin:
 
                 # /r 的排队请求优先于普通随机启动；自动启动仍按主人离开时长和概率执行。
                 if self._last_group_api is not None and self._last_group_openid:
-                    manual_pending = snapshot.get("manual_banter_pending") is True
+                    pending_request = snapshot.get("manual_banter_pending")
+                    manual_pending = bool(pending_request)
                     if manual_pending or not snapshot.get("banter", {}).get("active"):
                         try:
-                            topic_pool = await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
+                            topic_pool = None if isinstance(pending_request, str) else await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
                             topic_config = await asyncio.to_thread(load_random_chat_config, RANDOM_CHAT_CONFIG_FILE)
                             time_context = build_time_context(now, LIFE_TIMEZONE)
                             initiator = random.choice(("香子兰", "巧克力"))
@@ -38,16 +39,19 @@ class LifeSchedulerMixin:
                             )
                         except Exception:
                             # 话题配置损坏不能阻断原有睡眠/心跳维护。
-                            logger.exception("随机话题池或配置加载失败，本轮不启动自主聊天")
+                            logger.exception("V2.1 话题池或配置加载失败，本轮不启动自主聊天")
 
                 # tick 在选题/启动之后执行：活跃 banter 会阻止 nap；若已有 nap 则在 tick 中唤醒。
                 event = await asyncio.to_thread(shared_memory.context_memory.tick_bot_sleep, runtime.BOT_NAME, now)
                 if event:
                     logger.info("猫娘作息状态变化 | bot=%s | event=%s", runtime.BOT_NAME, event)
 
-                task = await asyncio.to_thread(shared_memory.context_memory.claim_banter_turn, runtime.BOT_NAME, now)
-                if task:
-                    await self._run_autonomous_banter_turn(task)
+                # The actual claim occurs inside the same reply slot as generation and sending.
+                # Avoid waiting for the shared gate on every idle scheduler tick.
+                pending = (await asyncio.to_thread(shared_memory.context_memory.get_life_snapshot)).get("banter", {})
+                if (pending.get("active") and pending.get("next_bot") == runtime.BOT_NAME
+                        and time.time() >= pending.get("next_turn_at", 0)):
+                    await self._run_autonomous_banter_turn()
 
                 latest = await asyncio.to_thread(shared_memory.context_memory.get_life_snapshot)
                 active_banter = bool(latest.get("banter", {}).get("active"))

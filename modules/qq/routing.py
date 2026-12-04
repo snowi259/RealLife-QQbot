@@ -2,10 +2,10 @@
 import asyncio
 import re
 from modules import runtime
+from modules.prompts import WAKE_UP_PROMPT
 from modules import memory as shared_memory
 import time
 from modules.logger import _log_text, logger
-from modules.prompts import WAKE_UP_PROMPT
 from modules.media import extract_image_urls
 from modules.qq.text import clean_group_message
 from modules.qq.faces import filter_qq_faces
@@ -109,7 +109,7 @@ class RoutingMixin:
 
     def _is_latest_local_group_message(self, message_id):
         """仅比较本 Bot 进程收到的消息 ID，避免两个 QQ 应用的 ID 相互覆盖。"""
-        message_id = str(message_id or "").strip()[:128]
+        message_id = str(message_id or "").strip()
         if not message_id:
             return True
         return message_id == self._latest_human_group_message_id
@@ -118,7 +118,11 @@ class RoutingMixin:
         """真人群消息刷新主人在场时间，并持久化本 Bot 的主动发送目标。"""
         if self._group_author_is_bot(message):
             return
-        message_id = str(getattr(message, "id", "") or "").strip()[:128]
+        # Deduplicate before changing the local latest ID: a delayed duplicate must never rewind it.
+        if not self._claim_human_activity(message):
+            return
+        received_at = time.time()
+        message_id = str(getattr(message, "id", "") or "").strip()
         if message_id:
             previous_id = self._latest_human_group_message_id
             self._latest_human_group_message_id = message_id
@@ -137,12 +141,13 @@ class RoutingMixin:
                 )
             except Exception:
                 logger.exception("持久化群发送目标失败 | bot=%s", runtime.BOT_NAME)
-        if not self._claim_human_activity(message):
+        # A newer local event may have arrived while saving the group target.
+        if message_id and not self._is_latest_local_group_message(message_id):
             return
         try:
             await asyncio.to_thread(
                 shared_memory.context_memory.record_human_group_message,
-                runtime.BOT_NAME, time.time(), getattr(message, "id", None), interrupt_banter,
+                runtime.BOT_NAME, received_at, getattr(message, "id", None), interrupt_banter,
             )
         except Exception:
             logger.exception("更新主人在场时间失败 | bot=%s | message_id=%s", runtime.BOT_NAME, getattr(message, "id", None))
@@ -196,7 +201,7 @@ class RoutingMixin:
             remember_group=True, message=message,
         )
 
-    async def _handle_group_message_event(self, message, event_source, proactive, explicit_wake=False, public_mode=False):
+    async def _handle_group_message_event(self, message, event_source, proactive, explicit_wake=False, public_mode=False, user_timestamp=None):
         if self._group_author_is_bot(message):
             logger.info("忽略机器人账号发出的群消息，防止两个 Bot 相互触发 | bot=%s | source=%s | message_id=%s",
                         runtime.BOT_NAME, event_source, getattr(message, "id", None))
@@ -252,6 +257,6 @@ class RoutingMixin:
         await self._process_chat_message(
             session_key, context, user_text, "群聊", send_reply,
             remember_group=True, image_urls=image_urls, message=message,
-            life_prompt=life_prompt,
+            life_prompt=life_prompt, user_timestamp=user_timestamp,
         )
 
