@@ -89,6 +89,12 @@
   },
   "dialogue": {
     "turn_mode": "natural",
-    "max_consecutive_same_speaker": 2
+    "max_consecutive_same_speaker": 3
+  },
+  "topic_source_weights": {
+    "memory": 40,
+    "continuation": 35,
+    "random": 15,
+    "free": 10
   }
 }

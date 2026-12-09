@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """JSON-backed topic loading, time context, weighted selection and turn planning."""
 
+from modules import prompts as p
 import copy
 import json
 import random
+import math
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
@@ -166,6 +169,8 @@ def select_topic(
     topic_history: Sequence[Dict[str, Any]],
     now: Optional[float] = None,
     rng: Any = random,
+    *,
+    trigger_category: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Select one enabled subtopic by category, subtopic and time weights."""
     now = float(now if now is not None else datetime.now().timestamp())
@@ -190,6 +195,12 @@ def select_topic(
     weights = []
     for category in topic_pool.get("categories", []):
         category_id = category.get("category_id")
+        # 作息专属分类只能由作息触发，普通随机闲聊与 /r 不会抽到。
+        if trigger_category is None:
+            if category.get("trigger_only") is True:
+                continue
+        elif category_id != trigger_category or category.get("trigger_only") is not True:
+            continue
         category_weight = float(topic_weights.get(category_id, 1.0))
         if category_weight <= 0:
             continue
@@ -221,6 +232,69 @@ def select_topic(
     return selected
 
 
+TOPIC_SOURCE_WEIGHTS = {"memory": 40, "continuation": 35, "random": 15, "free": 10}
+
+
+def select_dialogue_topic(topic_pool, config, time_context, topic_history, history, now, rng=random):
+    """Pick a source, then resolve it; unavailable sources are removed and redrawn."""
+    dedup = config.get("dedup", {})
+    blocked = get_blocked_subtopic_ids(topic_history, now,
+        dedup.get("last_rounds", 8), dedup.get("cooldown_hours", 24))
+    custom = config.get("topic_source_weights", {})
+    if not isinstance(custom, dict):
+        custom = {}
+    weights = {}
+    for name, default in TOPIC_SOURCE_WEIGHTS.items():
+        try:
+            weight = float(custom.get(name, default))
+        except (TypeError, ValueError):
+            weight = default
+        if math.isfinite(weight) and weight > 0:
+            weights[name] = weight
+
+    while weights:
+        names = list(weights)
+        source = rng.choices(names, weights=list(weights.values()), k=1)[0]
+        del weights[source]
+        if source == "random":
+            topic = select_topic(topic_pool, config, time_context, topic_history, now=now, rng=rng)
+            if topic is not None:
+                topic["source_mode"] = source
+                return topic
+            continue
+        if source == "memory":
+            try:
+                from modules.memory_bank.storage import choose_banter_memory
+                memory_id = choose_banter_memory(blocked, now, rng)
+            except Exception:
+                # An unavailable database must not block ordinary chats.
+                from modules.logger import logger
+                logger.warning("自主聊天长期记忆来源不可用，按剩余权重重抽", exc_info=True)
+                memory_id = None
+            if memory_id is None:
+                continue
+            return {"source_mode": source, "category_id": "source_memory",
+                    "subtopic_id": "memory:{}".format(memory_id), "title": p.MEMORY_TOPIC_TITLE,
+                    "prompt_hint": p.MEMORY_TOPIC_PROMPT,
+                    "requires_history": True}
+        if source == "continuation":
+            # The model decides semantic relevance, not Python. A history offset
+            # only identifies the actual available context, not the topic meaning.
+            key = "continuation:{}".format(len(history))
+            if not history or key in blocked:
+                continue
+            return {"source_mode": source, "category_id": "source_continuation",
+                    "subtopic_id": key, "title": p.CONTINUATION_TOPIC_TITLE,
+                    "prompt_hint": p.CONTINUATION_TOPIC_PROMPT,
+                    "requires_history": True}
+        if source == "free":
+            return {"source_mode": source, "category_id": "source_free",
+                    "subtopic_id": "free:" + uuid.uuid4().hex, "title": p.FREE_TOPIC_TITLE,
+                    "prompt_hint": p.FREE_TOPIC_PROMPT,
+                    "requires_history": False}
+    return None
+
+
 def choose_message_count(config: Dict[str, Any], rng: Any = random) -> int:
     """Choose 3-10 individual messages; configured weights make 5-7 common."""
     settings = config.get("message_count", {})
@@ -243,15 +317,15 @@ def choose_message_count(config: Dict[str, Any], rng: Any = random) -> int:
 def build_speaker_sequence(
     message_count: int,
     first_speaker: str,
-    max_consecutive: int = 2,
+    max_consecutive: int = 3,
     rng: Any = random,
 ) -> List[str]:
-    """Build a natural speaking schedule with short 1-2 message runs."""
+    """Build a natural speaking schedule with short 1-3 message runs."""
     count = max(3, min(10, int(message_count)))
     if first_speaker not in ("香子兰", "巧克力"):
         first_speaker = rng.choice(("香子兰", "巧克力"))
     other = "巧克力" if first_speaker == "香子兰" else "香子兰"
-    max_run = max(1, min(2, int(max_consecutive)))
+    max_run = max(1, min(3, int(max_consecutive)))
     sequence = []
     speaker = first_speaker
     while len(sequence) < count:

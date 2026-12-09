@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from pathlib import Path
 import asyncio
+from copy import deepcopy
+import hashlib
 import json
 import os
 import tempfile
@@ -42,6 +44,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
         self._image_recognition_enabled = False
         # 跨进程指令去重：避免两个 Bot 同时收到同一条 /admin 时翻转两次。
         self._processed_command_ids = []
+        self._turn_receipts = []
         self._runtime_state = _default_life_runtime_state()
         # 用于已有的双 @ 接话判断，并非情感时间记录。
         self.last_group_turn_at = 0.0
@@ -52,6 +55,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
         self._archive_seen = False
         self._backup_count = None
         self._backup_id = None
+        self._loaded_snapshot = None
         self._load_from_disk()
 
     def lock_for(self, session_key=None):
@@ -177,10 +181,42 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 raise OSError("指令去重状态保存失败")
             return True
 
+    def _claim_user_turn_locked(self, bot_name, user_entry):
+        """Pair app-local receipts once inside the existing history write lock.
+        QQ's identifiers are application-local; compare receipt timestamps, not reply times.
+        """
+        key = user_entry.get("message_key")
+        stamp = user_entry.get("timestamp")
+        content = user_entry["content"]
+        if not key:
+            return True
+        exact = any(r.get("role") == "user" and r.get("message_key") == key
+                    and r.get("content") == content for r in self._history[-128:])
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        for receipt in self._turn_receipts:
+            if receipt["digest"] == digest and receipt["bots"].get(bot_name) == key:
+                return False
+        if exact:
+            return False
+        if stamp is None or bot_name not in ("香子兰", "巧克力"):
+            return True
+        # One receipt can match at most one distinct message from each bot.
+        matches = [r for r in self._turn_receipts
+                   if r["digest"] == digest and bot_name not in r["bots"]
+                   and abs(r["timestamp"] - stamp) <= 1.0]
+        if matches:
+            receipt = min(matches, key=lambda r: abs(r["timestamp"] - stamp))
+            receipt["bots"][bot_name] = key
+            return False
+        self._turn_receipts.append({"digest": digest, "timestamp": stamp,
+                                    "bots": {bot_name: key}})
+        self._turn_receipts = self._turn_receipts[-256:]
+        return True
+
     def add_turn(self, session_key, user_text, assistant_text, bot_name=None, *, user_timestamp=None, important=False, message_key=None):
-        """在跨进程锁内追加一轮；始终保留 bot_name 以区分回复来源。"""
-        if not isinstance(user_text, str) or not isinstance(assistant_text, str):
-            raise TypeError("user_text 和 assistant_text 必须为字符串")
+        """在跨进程锁内追加一轮；assistant_text=None 表示仅保存真人消息。"""
+        if not isinstance(user_text, str) or (assistant_text is not None and not isinstance(assistant_text, str)):
+            raise TypeError("user_text 必须为字符串，assistant_text 必须为字符串或 None")
         if not isinstance(bot_name, str) or not bot_name.strip():
             raise ValueError("需要明确传入 bot_name")
         try:
@@ -193,13 +229,14 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                     clean_time(stamp_fields(user_timestamp), user_entry)
                 if isinstance(message_key, str) and message_key:
                     user_entry["message_key"] = message_key
-                if not message_key or not any(r.get("role")=="user" and r.get("message_key")==message_key and r.get("content")==user_text for r in self._history[-128:]):
+                if self._claim_user_turn_locked(bot_name.strip(), user_entry):
                     self._history.append(user_entry)
-                assistant_entry = {"role": "assistant", "bot_name": bot_name.strip(), "content": assistant_text, **stamp_fields(now)}
-                if important is True:
-                    assistant_entry["important"] = True
-                self._history.append(assistant_entry)
-                self.last_group_turn_at = now
+                if assistant_text is not None:
+                    assistant_entry = {"role": "assistant", "bot_name": bot_name.strip(), "content": assistant_text, **stamp_fields(now)}
+                    if important is True:
+                        assistant_entry["important"] = True
+                    self._history.append(assistant_entry)
+                    self.last_group_turn_at = now
                 return self._save_locked()
         except (OSError, TimeoutError) as exc:
             if self.logger:
@@ -287,9 +324,37 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
             finally:
                 os.close(fd)
 
+    def _archive_signature_locked(self):
+        return (storage.file_signature(self.storage_path),
+                storage.file_signature(storage.recovery_path(self.storage_path)))
+
+    def _remember_loaded_locked(self, signature):
+        # History rows are append-only; keep just one validated copy, not a
+        # second parsed JSON document. Mutable runtime fields need a snapshot
+        # so even unsuccessful in-memory changes cannot leak into the next read.
+        self._loaded_snapshot = (signature, deepcopy((
+            self._emotion_scores, self._admin_mode, self._image_recognition_enabled,
+            self._processed_command_ids, self._turn_receipts, self._runtime_state,
+            self.last_group_turn_at,
+        )))
+
+    def _restore_loaded_locked(self):
+        _, snapshot = self._loaded_snapshot
+        (self._emotion_scores, self._admin_mode, self._image_recognition_enabled,
+         self._processed_command_ids, self._turn_receipts, self._runtime_state,
+         self.last_group_turn_at) = deepcopy(snapshot)
+        self._history = list(self._verified_history)
+
     def _reload_locked(self):
         """调用方持有文件锁；发现旧 sessions 自动迁移成扁平 messages。"""
         try:
+            signature = self._archive_signature_locked()
+            if (signature[0] is not None and signature[1] is not None
+                    and self._loaded_snapshot is not None
+                    and signature == self._loaded_snapshot[0]):
+                self._restore_loaded_locked()
+                return True
+            self._loaded_snapshot = None
             if not self.storage_path.is_file():
                 if (os.path.lexists(self.storage_path) or self._archive_seen
                         or os.path.lexists(storage.recovery_path(self.storage_path))
@@ -300,6 +365,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 self._admin_mode = False
                 self._image_recognition_enabled = False
                 self._processed_command_ids = []
+                self._turn_receipts = []
                 self._runtime_state = _default_life_runtime_state()
                 self._emotion_scores = self._load_legacy_scores()
                 self._verified_history = []
@@ -337,6 +403,16 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 ][-128:]
             else:
                 self._processed_command_ids = []
+            # Only a bounded receipt cache; historical messages and their offsets are unchanged.
+            raw_receipts = payload.get("recent_turn_receipts", [])
+            self._turn_receipts = [
+                r for r in raw_receipts[-256:] if isinstance(r, dict)
+                and isinstance(r.get("digest"), str)
+                and type(r.get("timestamp")) in (int, float) and 0 < r["timestamp"] < 253402214400
+                and isinstance(r.get("bots"), dict) and 1 <= len(r["bots"]) <= 2
+                and all(b in ("香子兰", "巧克力") and isinstance(k, str) and k
+                        for b, k in r["bots"].items())
+            ] if isinstance(raw_receipts, list) else []
             self._runtime_state = _normalize_life_runtime_state(payload.get("runtime_state"))
             if "emotion_scores" in payload:
                 # 共同文件一旦包含分数，即永远优先使用，不再读取旧文件。
@@ -359,6 +435,12 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                         return False
                     if self.logger:
                         self.logger.info("共享记忆已合并情感数值 | file=%s | messages=%s", self.storage_path, len(self._history))
+                # Never cache missing/lagging backups or a file changed while
+                # being read. Migration/repair will take the normal path again.
+                if (not needs_migration and signature[1] is not None
+                        and backup_count == len(records) and backup_id == identity
+                        and signature == self._archive_signature_locked()):
+                    self._remember_loaded_locked(signature)
                 return True
             if "sessions" not in payload or not isinstance(payload["sessions"], dict):
                 raise ValueError("不支持的记忆格式：既无 messages 也无 sessions")
@@ -388,6 +470,9 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
 
     def _save_locked(self):
         """调用者已持有跨进程锁，使用临时文件原子替换。"""
+        # A write attempt can change mutable fields even if it fails. Next
+        # read must validate/reload the committed on-disk state.
+        self._loaded_snapshot = None
         parent = self.storage_path.parent
         temp_path = None
         try:
@@ -406,6 +491,7 @@ class ContextMemory(LifeStateMixin, SleepMixin, BanterStateMixin):
                 "admin_mode": self._admin_mode,
                 "image_recognition_enabled": self._image_recognition_enabled,
                 "processed_command_ids": self._processed_command_ids[-128:],
+                "recent_turn_receipts": self._turn_receipts[-256:],
                 "runtime_state": self._runtime_state,
             }
             fd, temp_name = tempfile.mkstemp(prefix=".group_context_memory_", suffix=".tmp", dir=str(parent))

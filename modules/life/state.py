@@ -1,9 +1,24 @@
 # -*- coding: utf-8 -*-
+from modules import prompts as p
 import json
 import re
 import time
 from modules.file_lock import _CrossProcessFileLock
-from modules.settings import LIFE_BANTER_MAX_RETRIES, LIFE_NIGHT_WAKE_OVERRIDE_MINUTES
+from modules.settings import LIFE_BANTER_MAX_RETRIES, LIFE_NIGHT_WAKE_OVERRIDE_MINUTES, LIFE_TIMEZONE
+from datetime import datetime
+
+NAP_START = "life_nap_start"
+NAP_WAKE = "life_nap_wake"
+NAP_CATEGORIES = (NAP_START, NAP_WAKE)
+
+def life_status_prompt(state):
+    bots = state.get("bots", {})
+    labels = {"nap": "正在小睡", "night": "正在夜间睡眠"}
+    return "【当前生活状态】" + "；".join(
+        name + "：" + (labels.get(bots.get(name, {}).get("sleep_kind"), "正在睡觉")
+                        if bots.get(name, {}).get("status") == "sleeping" else "清醒")
+        for name in ("香子兰", "巧克力")
+    ) + "。" + p.LIFE_STATUS_PROMPT
 
 def _default_life_runtime_state():
     """生活状态只保存客观状态和时间戳，不包含本地情绪判定。"""
@@ -20,9 +35,11 @@ def _default_life_runtime_state():
                 "sleep_until": 0.0,
                 "night_sleep_date": "",
                 "night_wake_at": 0.0,
+                "last_night_woke_at": 0.0,
                 "wake_override_until": 0.0,
                 "just_woke": False,
                 "next_nap_at": 0.0,
+                "nap_date": "",
                 "session_started_at": 0.0,
                 "last_group_context_at": 0.0,
                 "last_heartbeat_at": 0.0,
@@ -30,6 +47,10 @@ def _default_life_runtime_state():
             for name in ("香子兰", "巧克力")
         },
         "topic_history": [],
+        "last_banter_starter": "",
+        "banter_starter_streak": 0,
+        # 每个作息主题每天最多启动一次，双 Bot 与重启共用。
+        "life_banter_dates": {"bedtime": "", "wakeup": ""},
         # /r 请求可在当前已认领的台词结束后排队启动。
         "manual_banter_pending": False,
         "banter": {
@@ -59,6 +80,7 @@ def _default_life_runtime_state():
             "last_sent_index": -1,
             "cancel_requested": False,
             "manual_trigger": False,
+            "nap_woken_bot": "",
         },
     }
 
@@ -89,6 +111,7 @@ def _clear_banter_state(banter):
         "last_sent_index": -1,
         "cancel_requested": False,
         "manual_trigger": False,
+        "nap_woken_bot": "",
     })
 
 
@@ -119,6 +142,12 @@ def _normalize_life_runtime_state(raw):
         state["recent_human_message_ids"] = state["recent_human_message_ids"][-128:]
     pending = raw.get("manual_banter_pending")
     state["manual_banter_pending"] = pending.strip()[:200] if isinstance(pending, str) and pending.strip() else pending is True
+    raw_life_dates = raw.get("life_banter_dates")
+    if isinstance(raw_life_dates, dict):
+        for key in state["life_banter_dates"]:
+            value = raw_life_dates.get(key)
+            if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                state["life_banter_dates"][key] = value
     raw_group_openids = raw.get("group_openids")
     if isinstance(raw_group_openids, dict):
         for name in ("香子兰", "巧克力"):
@@ -139,12 +168,16 @@ def _normalize_life_runtime_state(raw):
             target["sleep_kind"] = sleep_kind
         target["sleep_until"] = _life_timestamp(item.get("sleep_until"))
         target["night_wake_at"] = _life_timestamp(item.get("night_wake_at"))
+        target["last_night_woke_at"] = _life_timestamp(item.get("last_night_woke_at"))
         target["wake_override_until"] = _life_timestamp(item.get("wake_override_until"))
         target["next_nap_at"] = _life_timestamp(item.get("next_nap_at"))
         target["session_started_at"] = _life_timestamp(item.get("session_started_at"))
         target["last_group_context_at"] = _life_timestamp(item.get("last_group_context_at"))
         target["last_heartbeat_at"] = _life_timestamp(item.get("last_heartbeat_at"))
         target["just_woke"] = item.get("just_woke") is True
+        nap_date = item.get("nap_date")
+        if isinstance(nap_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", nap_date):
+            target["nap_date"] = nap_date
         night_date = item.get("night_sleep_date")
         if isinstance(night_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", night_date):
             target["night_sleep_date"] = night_date
@@ -153,6 +186,17 @@ def _normalize_life_runtime_state(raw):
             target["sleep_until"] = 0.0
         elif target["sleep_kind"] is None:
             target["sleep_kind"] = "nap"
+        # 兼容升级时仍处于小睡中的旧状态。小睡不会跨固定午夜作息。
+        if target["sleep_kind"] == "nap" and not target["nap_date"] and target["sleep_until"]:
+            try:
+                target["nap_date"] = datetime.fromtimestamp(target["sleep_until"], LIFE_TIMEZONE).date().isoformat()
+            except (ValueError, OSError, OverflowError):
+                pass
+    starter = raw.get("last_banter_starter")
+    if starter in ("香子兰", "巧克力"):
+        state["last_banter_starter"] = starter
+        streak = raw.get("banter_starter_streak", 0)
+        state["banter_starter_streak"] = max(0, min(2, streak)) if type(streak) is int else 0
     raw_topic_history = raw.get("topic_history", [])
     if isinstance(raw_topic_history, list):
         for item in raw_topic_history[-256:]:
@@ -208,6 +252,8 @@ def _normalize_life_runtime_state(raw):
     banter["topic_recorded"] = raw_banter.get("topic_recorded") is True
     banter["cancel_requested"] = raw_banter.get("cancel_requested") is True
     banter["manual_trigger"] = raw_banter.get("manual_trigger") is True
+    woken = raw_banter.get("nap_woken_bot")
+    banter["nap_woken_bot"] = woken if woken in ("香子兰", "巧克力") else ""
     raw_sequence = raw_banter.get("speaker_sequence", [])
     if isinstance(raw_sequence, list):
         banter["speaker_sequence"] = [

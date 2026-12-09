@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from modules import prompts as p
 from datetime import datetime
 from datetime import time as datetime_time
 from modules.random_chat import force_wake_nap
@@ -6,8 +7,28 @@ import random
 import time
 from datetime import timedelta
 from modules.file_lock import _CrossProcessFileLock
-from modules.life.state import _life_timestamp
-from modules.settings import LIFE_BEDTIME_HOUR, LIFE_NAP_AWAKE_MAX_MINUTES, LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_NAP_SLEEP_MAX_MINUTES, LIFE_NAP_SLEEP_MIN_MINUTES, LIFE_NIGHT_SLEEP_MAX_HOURS, LIFE_NIGHT_SLEEP_MIN_HOURS, LIFE_NIGHT_WAKE_OVERRIDE_MINUTES, LIFE_OWNER_AWAY_SECONDS, LIFE_TIMEZONE
+from modules.life.state import _life_timestamp, _clear_banter_state, NAP_START, NAP_WAKE
+from modules.random_chat import build_time_context
+import uuid
+from modules.settings import LIFE_BEDTIME_HOUR, LIFE_NAP_AWAKE_MAX_MINUTES, LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_NIGHT_SLEEP_MAX_HOURS, LIFE_NIGHT_SLEEP_MIN_HOURS, LIFE_NIGHT_WAKE_OVERRIDE_MINUTES, LIFE_OWNER_AWAY_SECONDS, LIFE_TIMEZONE
+
+def _nap_task_ready(state, names, now):
+    return (not state["banter"]["active"] and not state.get("manual_banter_pending")
+            and all(state["group_openids"].get(n) and state["bots"][n]["session_started_at"]
+                    and now - state["bots"][n]["last_heartbeat_at"] <= 180
+                    and state["bots"][n]["status"] == "awake" for n in names))
+
+
+def _queue_nap_banter(state, category, sequence, now):
+    """Use the existing autonomous claim/send/commit barrier, without regular cooldown or topic history."""
+    banter = state["banter"]
+    _clear_banter_state(banter)
+    title = p.NAP_START_TOPIC_TITLE if category == NAP_START else p.NAP_WAKE_TOPIC_TITLE
+    banter.update(active=True, banter_id=uuid.uuid4().hex, next_bot=sequence[0],
+                  turns_remaining=len(sequence), next_turn_at=now, speaker_sequence=sequence,
+                  topic_category_id=category, topic_title=title, topic_prompt=title,
+                  time_context=build_time_context(now, LIFE_TIMEZONE))
+
 
 class SleepMixin:
     def get_bot_life_status(self, bot_name):
@@ -121,6 +142,8 @@ class SleepMixin:
                     event = "night_woke"
                 else:
                     event = "nap_woke"
+                    if not night_key and _nap_task_ready(runtime, (bot_name,), now):
+                        _queue_nap_banter(runtime, NAP_WAKE, [bot_name], now)
                 changed = True
 
             # 24:00 固定夜间作息。以此前的日历日作为 night_sleep_date。
@@ -172,7 +195,7 @@ class SleepMixin:
                         changed = True
             else:
                 # 白天随机小睡：每只猫娘独立计时，但最多允许一只处于 nap。
-                if bot["status"] == "awake":
+                if bot["status"] == "awake" and bot["nap_date"] != today.isoformat():
                     if bot["next_nap_at"] <= 0:
                         bot["next_nap_at"] = now + random.uniform(
                             LIFE_NAP_AWAKE_MIN_MINUTES, LIFE_NAP_AWAKE_MAX_MINUTES
@@ -189,22 +212,23 @@ class SleepMixin:
                         elif other["status"] == "sleeping" and other["sleep_kind"] == "nap":
                             bot["next_nap_at"] = now + random.uniform(20, 40) * 60
                             changed = True
-                        else:
-                            duration = random.uniform(
-                                LIFE_NAP_SLEEP_MIN_MINUTES, LIFE_NAP_SLEEP_MAX_MINUTES
-                            ) * 60
-                            bot["status"] = "sleeping"
-                            bot["sleep_kind"] = "nap"
-                            bot["sleep_until"] = now + duration
-                            bot["next_nap_at"] = 0.0
-                            bot["just_woke"] = False
-                            event = "nap_sleep"
+                        elif _nap_task_ready(runtime, (bot_name, other_name), now):
+                            # 先发送睡前交流，最后一条确认后才真正入睡并计入每日次数。
+                            roll = random.random()
+                            sequence = [bot_name] if roll < .6 else [bot_name, other_name] if roll < .9 else [bot_name, other_name, bot_name]
+                            _queue_nap_banter(runtime, NAP_START, sequence, now)
+                            # 若任务被主人中断或 API 失败，延后尝试，避免连续重复宣布小睡。
+                            bot["next_nap_at"] = now + 20 * 60
+                            event = "nap_banter_queued"
                             changed = True
 
+            if event == "night_woke":
+                bot["last_night_woke_at"] = now
+                changed = True
             if now - bot["last_heartbeat_at"] >= 55:
                 bot["last_heartbeat_at"] = now
                 changed = True
-            if changed:
-                self._save_locked()
+            if changed and not self._save_locked():
+                return None
         return event
 

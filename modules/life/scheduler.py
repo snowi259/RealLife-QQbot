@@ -3,12 +3,13 @@ import asyncio
 from modules.random_chat import build_time_context
 from modules.random_chat import load_random_chat_config
 from modules.random_chat import load_topic_pool
+from modules.random_chat.state import get_life_banter_trigger
 import random
 from modules import runtime, settings
 from modules import memory as shared_memory
 import time
 from modules.logger import logger
-from modules.settings import LIFE_BANTER_ACTIVE_POLL_SECONDS, LIFE_BEDTIME_HOUR, LIFE_SCHEDULER_INTERVAL_SECONDS, LIFE_TIMEZONE, LIFE_TIMEZONE_OFFSET_HOURS, RANDOM_CHAT_CONFIG_FILE, RANDOM_TOPIC_POOL_FILE
+from modules.settings import LIFE_BANTER_CHANCE_PER_MINUTE, LIFE_BANTER_ACTIVE_POLL_SECONDS, LIFE_BEDTIME_HOUR, LIFE_SCHEDULER_INTERVAL_SECONDS, LIFE_TIMEZONE, LIFE_TIMEZONE_OFFSET_HOURS, RANDOM_CHAT_CONFIG_FILE, RANDOM_TOPIC_POOL_FILE
 
 class LifeSchedulerMixin:
     async def _life_scheduler_loop(self):
@@ -26,17 +27,24 @@ class LifeSchedulerMixin:
                 if self._last_group_api is not None and self._last_group_openid:
                     pending_request = snapshot.get("manual_banter_pending")
                     manual_pending = bool(pending_request)
+                    life_trigger = None if manual_pending else get_life_banter_trigger(snapshot, now)
                     if manual_pending or not snapshot.get("banter", {}).get("active"):
                         try:
-                            topic_pool = None if isinstance(pending_request, str) else await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
-                            topic_config = await asyncio.to_thread(load_random_chat_config, RANDOM_CHAT_CONFIG_FILE)
-                            time_context = build_time_context(now, LIFE_TIMEZONE)
                             initiator = random.choice(("香子兰", "巧克力"))
-                            await asyncio.to_thread(
-                                shared_memory.context_memory.maybe_start_banter,
-                                now, random.random(), initiator,
-                                topic_pool, topic_config, time_context, manual_pending,
-                            )
+                            roll = random.random()
+                            # Failed automatic rolls cannot start a conversation.
+                            # Avoid loading, copying and validating the topic pool
+                            # on those ticks. Manual /r always follows the full path.
+                            if manual_pending or life_trigger or roll < LIFE_BANTER_CHANCE_PER_MINUTE * (LIFE_SCHEDULER_INTERVAL_SECONDS / 60.0):
+                                topic_pool = None if isinstance(pending_request, str) else await asyncio.to_thread(load_topic_pool, RANDOM_TOPIC_POOL_FILE)
+                                topic_config = await asyncio.to_thread(load_random_chat_config, RANDOM_CHAT_CONFIG_FILE)
+                                time_context = build_time_context(now, LIFE_TIMEZONE)
+                                await asyncio.to_thread(
+                                    shared_memory.context_memory.maybe_start_banter,
+                                    now, roll, initiator,
+                                    topic_pool, topic_config, time_context, manual_pending,
+                                    life_trigger=life_trigger,
+                                )
                         except Exception:
                             # 话题配置损坏不能阻断原有睡眠/心跳维护。
                             logger.exception("V2.1 话题池或配置加载失败，本轮不启动自主聊天")

@@ -127,7 +127,9 @@ class MyClient(RoutingMixin, LifeSchedulerMixin, BanterDialogueMixin, ChatMixin,
         user_timestamp = time.time()
         command_text = self._registered_group_command(message)
         await self._record_human_activity(
-            message, interrupt_banter=not command_text or runtime.BOT_NAME == COMMAND_EXECUTOR
+            message,
+            interrupt_banter=not command_text or runtime.BOT_NAME == COMMAND_EXECUTOR,
+            is_bot_target=True,
         )
         if command_text:
             await self._handle_registered_group_command(message, command_text, explicit_wake=True)

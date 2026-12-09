@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "description": "RealLife-QQbot 自主聊天话题模板",
+  "description": "QQbot V2.1 单群双 Bot 自主聊天话题池；仅使用历史上下文，不包含情绪逻辑。",
   "categories": [
     {
       "category_id": "owner_whisper",
-      "name": "【待填写：分类名称（owner_whisper）】",
+      "name": "【待填写：话题分类名称（owner_whisper）】",
       "subtopics": [
         {
           "subtopic_id": "owner_whisper.recent_habits",
           "title": "【待填写：话题标题（owner_whisper.recent_habits）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.recent_habits）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.recent_habits）】",
           "time_tags": [
             "any"
           ],
@@ -19,7 +19,7 @@
         {
           "subtopic_id": "owner_whisper.funny_moments",
           "title": "【待填写：话题标题（owner_whisper.funny_moments）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.funny_moments）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.funny_moments）】",
           "time_tags": [
             "any"
           ],
@@ -29,7 +29,7 @@
         {
           "subtopic_id": "owner_whisper.favorite_topics",
           "title": "【待填写：话题标题（owner_whisper.favorite_topics）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.favorite_topics）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.favorite_topics）】",
           "time_tags": [
             "any"
           ],
@@ -39,7 +39,7 @@
         {
           "subtopic_id": "owner_whisper.favorite_foods",
           "title": "【待填写：话题标题（owner_whisper.favorite_foods）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.favorite_foods）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.favorite_foods）】",
           "time_tags": [
             "morning",
             "noon",
@@ -52,7 +52,7 @@
         {
           "subtopic_id": "owner_whisper.catchphrases",
           "title": "【待填写：话题标题（owner_whisper.catchphrases）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.catchphrases）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.catchphrases）】",
           "time_tags": [
             "any"
           ],
@@ -62,7 +62,7 @@
         {
           "subtopic_id": "owner_whisper.daily_routine",
           "title": "【待填写：话题标题（owner_whisper.daily_routine）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.daily_routine）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.daily_routine）】",
           "time_tags": [
             "morning",
             "evening",
@@ -74,7 +74,7 @@
         {
           "subtopic_id": "owner_whisper.recent_activity",
           "title": "【待填写：话题标题（owner_whisper.recent_activity）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.recent_activity）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.recent_activity）】",
           "time_tags": [
             "any"
           ],
@@ -84,7 +84,7 @@
         {
           "subtopic_id": "owner_whisper.shared_memories",
           "title": "【待填写：话题标题（owner_whisper.shared_memories）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.shared_memories）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.shared_memories）】",
           "time_tags": [
             "any"
           ],
@@ -94,7 +94,7 @@
         {
           "subtopic_id": "owner_whisper.chat_style",
           "title": "【待填写：话题标题（owner_whisper.chat_style）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.chat_style）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.chat_style）】",
           "time_tags": [
             "any"
           ],
@@ -104,7 +104,7 @@
         {
           "subtopic_id": "owner_whisper.small_surprises",
           "title": "【待填写：话题标题（owner_whisper.small_surprises）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_whisper.small_surprises）】",
+          "prompt_hint": "【待填写：话题引导（owner_whisper.small_surprises）】",
           "time_tags": [
             "afternoon",
             "evening",
@@ -117,12 +117,12 @@
     },
     {
       "category_id": "daily",
-      "name": "【待填写：分类名称（daily）】",
+      "name": "【待填写：话题分类名称（daily）】",
       "subtopics": [
         {
           "subtopic_id": "daily.snack",
           "title": "【待填写：话题标题（daily.snack）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.snack）】",
+          "prompt_hint": "【待填写：话题引导（daily.snack）】",
           "time_tags": [
             "morning",
             "noon",
@@ -135,7 +135,7 @@
         {
           "subtopic_id": "daily.drink",
           "title": "【待填写：话题标题（daily.drink）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.drink）】",
+          "prompt_hint": "【待填写：话题引导（daily.drink）】",
           "time_tags": [
             "morning",
             "noon",
@@ -148,7 +148,7 @@
         {
           "subtopic_id": "daily.room",
           "title": "【待填写：话题标题（daily.room）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.room）】",
+          "prompt_hint": "【待填写：话题引导（daily.room）】",
           "time_tags": [
             "morning",
             "afternoon"
@@ -159,7 +159,7 @@
         {
           "subtopic_id": "daily.music",
           "title": "【待填写：话题标题（daily.music）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.music）】",
+          "prompt_hint": "【待填写：话题引导（daily.music）】",
           "time_tags": [
             "any"
           ],
@@ -169,7 +169,7 @@
         {
           "subtopic_id": "daily.hobby",
           "title": "【待填写：话题标题（daily.hobby）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.hobby）】",
+          "prompt_hint": "【待填写：话题引导（daily.hobby）】",
           "time_tags": [
             "any"
           ],
@@ -179,7 +179,7 @@
         {
           "subtopic_id": "daily.clothes",
           "title": "【待填写：话题标题（daily.clothes）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.clothes）】",
+          "prompt_hint": "【待填写：话题引导（daily.clothes）】",
           "time_tags": [
             "morning",
             "afternoon"
@@ -190,7 +190,7 @@
         {
           "subtopic_id": "daily.cooking",
           "title": "【待填写：话题标题（daily.cooking）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.cooking）】",
+          "prompt_hint": "【待填写：话题引导（daily.cooking）】",
           "time_tags": [
             "morning",
             "afternoon",
@@ -202,7 +202,7 @@
         {
           "subtopic_id": "daily.collection",
           "title": "【待填写：话题标题（daily.collection）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.collection）】",
+          "prompt_hint": "【待填写：话题引导（daily.collection）】",
           "time_tags": [
             "any"
           ],
@@ -212,7 +212,7 @@
         {
           "subtopic_id": "daily.favorite_place",
           "title": "【待填写：话题标题（daily.favorite_place）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.favorite_place）】",
+          "prompt_hint": "【待填写：话题引导（daily.favorite_place）】",
           "time_tags": [
             "any"
           ],
@@ -222,7 +222,7 @@
         {
           "subtopic_id": "daily.tiny_chores",
           "title": "【待填写：话题标题（daily.tiny_chores）】",
-          "prompt_hint": "【待填写：话题引导提示词（daily.tiny_chores）】",
+          "prompt_hint": "【待填写：话题引导（daily.tiny_chores）】",
           "time_tags": [
             "morning",
             "afternoon"
@@ -234,12 +234,12 @@
     },
     {
       "category_id": "activities",
-      "name": "【待填写：分类名称（activities）】",
+      "name": "【待填写：话题分类名称（activities）】",
       "subtopics": [
         {
           "subtopic_id": "activities.hide_seek",
           "title": "【待填写：话题标题（activities.hide_seek）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.hide_seek）】",
+          "prompt_hint": "【待填写：话题引导（activities.hide_seek）】",
           "time_tags": [
             "any"
           ],
@@ -249,7 +249,7 @@
         {
           "subtopic_id": "activities.treasure_hunt",
           "title": "【待填写：话题标题（activities.treasure_hunt）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.treasure_hunt）】",
+          "prompt_hint": "【待填写：话题引导（activities.treasure_hunt）】",
           "time_tags": [
             "any"
           ],
@@ -259,7 +259,7 @@
         {
           "subtopic_id": "activities.draw_together",
           "title": "【待填写：话题标题（activities.draw_together）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.draw_together）】",
+          "prompt_hint": "【待填写：话题引导（activities.draw_together）】",
           "time_tags": [
             "afternoon",
             "evening"
@@ -270,7 +270,7 @@
         {
           "subtopic_id": "activities.bake_together",
           "title": "【待填写：话题标题（activities.bake_together）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.bake_together）】",
+          "prompt_hint": "【待填写：话题引导（activities.bake_together）】",
           "time_tags": [
             "morning",
             "afternoon"
@@ -281,7 +281,7 @@
         {
           "subtopic_id": "activities.mini_clean",
           "title": "【待填写：话题标题（activities.mini_clean）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.mini_clean）】",
+          "prompt_hint": "【待填写：话题引导（activities.mini_clean）】",
           "time_tags": [
             "morning",
             "afternoon"
@@ -292,7 +292,7 @@
         {
           "subtopic_id": "activities.window_watch",
           "title": "【待填写：话题标题（activities.window_watch）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.window_watch）】",
+          "prompt_hint": "【待填写：话题引导（activities.window_watch）】",
           "time_tags": [
             "any"
           ],
@@ -302,7 +302,7 @@
         {
           "subtopic_id": "activities.dance_practice",
           "title": "【待填写：话题标题（activities.dance_practice）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.dance_practice）】",
+          "prompt_hint": "【待填写：话题引导（activities.dance_practice）】",
           "time_tags": [
             "afternoon",
             "evening"
@@ -313,7 +313,7 @@
         {
           "subtopic_id": "activities.photo_pose",
           "title": "【待填写：话题标题（activities.photo_pose）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.photo_pose）】",
+          "prompt_hint": "【待填写：话题引导（activities.photo_pose）】",
           "time_tags": [
             "any"
           ],
@@ -323,7 +323,7 @@
         {
           "subtopic_id": "activities.paper_craft",
           "title": "【待填写：话题标题（activities.paper_craft）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.paper_craft）】",
+          "prompt_hint": "【待填写：话题引导（activities.paper_craft）】",
           "time_tags": [
             "afternoon",
             "evening"
@@ -334,7 +334,7 @@
         {
           "subtopic_id": "activities.choose_adventure",
           "title": "【待填写：话题标题（activities.choose_adventure）】",
-          "prompt_hint": "【待填写：话题引导提示词（activities.choose_adventure）】",
+          "prompt_hint": "【待填写：话题引导（activities.choose_adventure）】",
           "time_tags": [
             "any"
           ],
@@ -345,12 +345,12 @@
     },
     {
       "category_id": "games",
-      "name": "【待填写：分类名称（games）】",
+      "name": "【待填写：话题分类名称（games）】",
       "subtopics": [
         {
           "subtopic_id": "games.rock_paper_scissors",
           "title": "【待填写：话题标题（games.rock_paper_scissors）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.rock_paper_scissors）】",
+          "prompt_hint": "【待填写：话题引导（games.rock_paper_scissors）】",
           "time_tags": [
             "any"
           ],
@@ -360,7 +360,7 @@
         {
           "subtopic_id": "games.riddle",
           "title": "【待填写：话题标题（games.riddle）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.riddle）】",
+          "prompt_hint": "【待填写：话题引导（games.riddle）】",
           "time_tags": [
             "any"
           ],
@@ -370,7 +370,7 @@
         {
           "subtopic_id": "games.word_chain",
           "title": "【待填写：话题标题（games.word_chain）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.word_chain）】",
+          "prompt_hint": "【待填写：话题引导（games.word_chain）】",
           "time_tags": [
             "any"
           ],
@@ -380,7 +380,7 @@
         {
           "subtopic_id": "games.twenty_questions",
           "title": "【待填写：话题标题（games.twenty_questions）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.twenty_questions）】",
+          "prompt_hint": "【待填写：话题引导（games.twenty_questions）】",
           "time_tags": [
             "any"
           ],
@@ -390,7 +390,7 @@
         {
           "subtopic_id": "games.two_choices",
           "title": "【待填写：话题标题（games.two_choices）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.two_choices）】",
+          "prompt_hint": "【待填写：话题引导（games.two_choices）】",
           "time_tags": [
             "any"
           ],
@@ -400,7 +400,7 @@
         {
           "subtopic_id": "games.sound_guess",
           "title": "【待填写：话题标题（games.sound_guess）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.sound_guess）】",
+          "prompt_hint": "【待填写：话题引导（games.sound_guess）】",
           "time_tags": [
             "any"
           ],
@@ -410,7 +410,7 @@
         {
           "subtopic_id": "games.story_sentence",
           "title": "【待填写：话题标题（games.story_sentence）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.story_sentence）】",
+          "prompt_hint": "【待填写：话题引导（games.story_sentence）】",
           "time_tags": [
             "any"
           ],
@@ -420,7 +420,7 @@
         {
           "subtopic_id": "games.memory_quiz",
           "title": "【待填写：话题标题（games.memory_quiz）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.memory_quiz）】",
+          "prompt_hint": "【待填写：话题引导（games.memory_quiz）】",
           "time_tags": [
             "any"
           ],
@@ -430,7 +430,7 @@
         {
           "subtopic_id": "games.odd_one_out",
           "title": "【待填写：话题标题（games.odd_one_out）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.odd_one_out）】",
+          "prompt_hint": "【待填写：话题引导（games.odd_one_out）】",
           "time_tags": [
             "any"
           ],
@@ -440,7 +440,7 @@
         {
           "subtopic_id": "games.guess_character",
           "title": "【待填写：话题标题（games.guess_character）】",
-          "prompt_hint": "【待填写：话题引导提示词（games.guess_character）】",
+          "prompt_hint": "【待填写：话题引导（games.guess_character）】",
           "time_tags": [
             "any"
           ],
@@ -451,12 +451,12 @@
     },
     {
       "category_id": "interaction",
-      "name": "【待填写：分类名称（interaction）】",
+      "name": "【待填写：话题分类名称（interaction）】",
       "subtopics": [
         {
           "subtopic_id": "interaction.friendly_tease",
           "title": "【待填写：话题标题（interaction.friendly_tease）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.friendly_tease）】",
+          "prompt_hint": "【待填写：话题引导（interaction.friendly_tease）】",
           "time_tags": [
             "any"
           ],
@@ -466,7 +466,7 @@
         {
           "subtopic_id": "interaction.mini_debate",
           "title": "【待填写：话题标题（interaction.mini_debate）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.mini_debate）】",
+          "prompt_hint": "【待填写：话题引导（interaction.mini_debate）】",
           "time_tags": [
             "any"
           ],
@@ -476,7 +476,7 @@
         {
           "subtopic_id": "interaction.compliment_exchange",
           "title": "【待填写：话题标题（interaction.compliment_exchange）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.compliment_exchange）】",
+          "prompt_hint": "【待填写：话题引导（interaction.compliment_exchange）】",
           "time_tags": [
             "any"
           ],
@@ -486,7 +486,7 @@
         {
           "subtopic_id": "interaction.friendly_challenge",
           "title": "【待填写：话题标题（interaction.friendly_challenge）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.friendly_challenge）】",
+          "prompt_hint": "【待填写：话题引导（interaction.friendly_challenge）】",
           "time_tags": [
             "any"
           ],
@@ -496,7 +496,7 @@
         {
           "subtopic_id": "interaction.role_swap",
           "title": "【待填写：话题标题（interaction.role_swap）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.role_swap）】",
+          "prompt_hint": "【待填写：话题引导（interaction.role_swap）】",
           "time_tags": [
             "any"
           ],
@@ -506,7 +506,7 @@
         {
           "subtopic_id": "interaction.secret_signal",
           "title": "【待填写：话题标题（interaction.secret_signal）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.secret_signal）】",
+          "prompt_hint": "【待填写：话题引导（interaction.secret_signal）】",
           "time_tags": [
             "any"
           ],
@@ -516,7 +516,7 @@
         {
           "subtopic_id": "interaction.team_name",
           "title": "【待填写：话题标题（interaction.team_name）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.team_name）】",
+          "prompt_hint": "【待填写：话题引导（interaction.team_name）】",
           "time_tags": [
             "any"
           ],
@@ -526,7 +526,7 @@
         {
           "subtopic_id": "interaction.which_is_more",
           "title": "【待填写：话题标题（interaction.which_is_more）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.which_is_more）】",
+          "prompt_hint": "【待填写：话题引导（interaction.which_is_more）】",
           "time_tags": [
             "any"
           ],
@@ -536,7 +536,7 @@
         {
           "subtopic_id": "interaction.misunderstanding_comedy",
           "title": "【待填写：话题标题（interaction.misunderstanding_comedy）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.misunderstanding_comedy）】",
+          "prompt_hint": "【待填写：话题引导（interaction.misunderstanding_comedy）】",
           "time_tags": [
             "any"
           ],
@@ -546,7 +546,7 @@
         {
           "subtopic_id": "interaction.team_strategy",
           "title": "【待填写：话题标题（interaction.team_strategy）】",
-          "prompt_hint": "【待填写：话题引导提示词（interaction.team_strategy）】",
+          "prompt_hint": "【待填写：话题引导（interaction.team_strategy）】",
           "time_tags": [
             "any"
           ],
@@ -557,12 +557,12 @@
     },
     {
       "category_id": "companionship",
-      "name": "【待填写：分类名称（companionship）】",
+      "name": "【待填写：话题分类名称（companionship）】",
       "subtopics": [
         {
           "subtopic_id": "companionship.check_in",
           "title": "【待填写：话题标题（companionship.check_in）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.check_in）】",
+          "prompt_hint": "【待填写：话题引导（companionship.check_in）】",
           "time_tags": [
             "any"
           ],
@@ -572,7 +572,7 @@
         {
           "subtopic_id": "companionship.quiet_company",
           "title": "【待填写：话题标题（companionship.quiet_company）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.quiet_company）】",
+          "prompt_hint": "【待填写：话题引导（companionship.quiet_company）】",
           "time_tags": [
             "night",
             "late_night"
@@ -583,7 +583,7 @@
         {
           "subtopic_id": "companionship.share_worry",
           "title": "【待填写：话题标题（companionship.share_worry）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.share_worry）】",
+          "prompt_hint": "【待填写：话题引导（companionship.share_worry）】",
           "time_tags": [
             "any"
           ],
@@ -593,7 +593,7 @@
         {
           "subtopic_id": "companionship.encourage",
           "title": "【待填写：话题标题（companionship.encourage）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.encourage）】",
+          "prompt_hint": "【待填写：话题引导（companionship.encourage）】",
           "time_tags": [
             "any"
           ],
@@ -603,7 +603,7 @@
         {
           "subtopic_id": "companionship.rest_reminder",
           "title": "【待填写：话题标题（companionship.rest_reminder）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.rest_reminder）】",
+          "prompt_hint": "【待填写：话题引导（companionship.rest_reminder）】",
           "time_tags": [
             "afternoon",
             "night",
@@ -615,7 +615,7 @@
         {
           "subtopic_id": "companionship.small_happiness",
           "title": "【待填写：话题标题（companionship.small_happiness）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.small_happiness）】",
+          "prompt_hint": "【待填写：话题引导（companionship.small_happiness）】",
           "time_tags": [
             "any"
           ],
@@ -625,7 +625,7 @@
         {
           "subtopic_id": "companionship.listen_first",
           "title": "【待填写：话题标题（companionship.listen_first）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.listen_first）】",
+          "prompt_hint": "【待填写：话题引导（companionship.listen_first）】",
           "time_tags": [
             "any"
           ],
@@ -635,7 +635,7 @@
         {
           "subtopic_id": "companionship.thank_you",
           "title": "【待填写：话题标题（companionship.thank_you）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.thank_you）】",
+          "prompt_hint": "【待填写：话题引导（companionship.thank_you）】",
           "time_tags": [
             "any"
           ],
@@ -645,7 +645,7 @@
         {
           "subtopic_id": "companionship.comfort_corner",
           "title": "【待填写：话题标题（companionship.comfort_corner）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.comfort_corner）】",
+          "prompt_hint": "【待填写：话题引导（companionship.comfort_corner）】",
           "time_tags": [
             "evening",
             "night",
@@ -657,7 +657,7 @@
         {
           "subtopic_id": "companionship.tomorrow_together",
           "title": "【待填写：话题标题（companionship.tomorrow_together）】",
-          "prompt_hint": "【待填写：话题引导提示词（companionship.tomorrow_together）】",
+          "prompt_hint": "【待填写：话题引导（companionship.tomorrow_together）】",
           "time_tags": [
             "evening",
             "night"
@@ -669,12 +669,12 @@
     },
     {
       "category_id": "story",
-      "name": "【待填写：分类名称（story）】",
+      "name": "【待填写：话题分类名称（story）】",
       "subtopics": [
         {
           "subtopic_id": "story.unfinished_activity",
           "title": "【待填写：话题标题（story.unfinished_activity）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.unfinished_activity）】",
+          "prompt_hint": "【待填写：话题引导（story.unfinished_activity）】",
           "time_tags": [
             "any"
           ],
@@ -684,7 +684,7 @@
         {
           "subtopic_id": "story.previous_promise",
           "title": "【待填写：话题标题（story.previous_promise）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.previous_promise）】",
+          "prompt_hint": "【待填写：话题引导（story.previous_promise）】",
           "time_tags": [
             "any"
           ],
@@ -694,7 +694,7 @@
         {
           "subtopic_id": "story.game_result",
           "title": "【待填写：话题标题（story.game_result）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.game_result）】",
+          "prompt_hint": "【待填写：话题引导（story.game_result）】",
           "time_tags": [
             "any"
           ],
@@ -704,7 +704,7 @@
         {
           "subtopic_id": "story.story_continuation",
           "title": "【待填写：话题标题（story.story_continuation）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.story_continuation）】",
+          "prompt_hint": "【待填写：话题引导（story.story_continuation）】",
           "time_tags": [
             "any"
           ],
@@ -714,7 +714,7 @@
         {
           "subtopic_id": "story.project_progress",
           "title": "【待填写：话题标题（story.project_progress）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.project_progress）】",
+          "prompt_hint": "【待填写：话题引导（story.project_progress）】",
           "time_tags": [
             "any"
           ],
@@ -724,7 +724,7 @@
         {
           "subtopic_id": "story.recurring_joke",
           "title": "【待填写：话题标题（story.recurring_joke）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.recurring_joke）】",
+          "prompt_hint": "【待填写：话题引导（story.recurring_joke）】",
           "time_tags": [
             "any"
           ],
@@ -734,7 +734,7 @@
         {
           "subtopic_id": "story.past_decision",
           "title": "【待填写：话题标题（story.past_decision）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.past_decision）】",
+          "prompt_hint": "【待填写：话题引导（story.past_decision）】",
           "time_tags": [
             "any"
           ],
@@ -744,7 +744,7 @@
         {
           "subtopic_id": "story.activity_aftermath",
           "title": "【待填写：话题标题（story.activity_aftermath）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.activity_aftermath）】",
+          "prompt_hint": "【待填写：话题引导（story.activity_aftermath）】",
           "time_tags": [
             "any"
           ],
@@ -754,7 +754,7 @@
         {
           "subtopic_id": "story.fictional_serial",
           "title": "【待填写：话题标题（story.fictional_serial）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.fictional_serial）】",
+          "prompt_hint": "【待填写：话题引导（story.fictional_serial）】",
           "time_tags": [
             "any"
           ],
@@ -764,7 +764,7 @@
         {
           "subtopic_id": "story.next_episode",
           "title": "【待填写：话题标题（story.next_episode）】",
-          "prompt_hint": "【待填写：话题引导提示词（story.next_episode）】",
+          "prompt_hint": "【待填写：话题引导（story.next_episode）】",
           "time_tags": [
             "any"
           ],
@@ -775,12 +775,12 @@
     },
     {
       "category_id": "fantasy",
-      "name": "【待填写：分类名称（fantasy）】",
+      "name": "【待填写：话题分类名称（fantasy）】",
       "subtopics": [
         {
           "subtopic_id": "fantasy.secret_base",
           "title": "【待填写：话题标题（fantasy.secret_base）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.secret_base）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.secret_base）】",
           "time_tags": [
             "any"
           ],
@@ -790,7 +790,7 @@
         {
           "subtopic_id": "fantasy.magic_shop",
           "title": "【待填写：话题标题（fantasy.magic_shop）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.magic_shop）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.magic_shop）】",
           "time_tags": [
             "any"
           ],
@@ -800,7 +800,7 @@
         {
           "subtopic_id": "fantasy.cloud_trip",
           "title": "【待填写：话题标题（fantasy.cloud_trip）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.cloud_trip）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.cloud_trip）】",
           "time_tags": [
             "any"
           ],
@@ -810,7 +810,7 @@
         {
           "subtopic_id": "fantasy.tiny_world",
           "title": "【待填写：话题标题（fantasy.tiny_world）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.tiny_world）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.tiny_world）】",
           "time_tags": [
             "any"
           ],
@@ -820,7 +820,7 @@
         {
           "subtopic_id": "fantasy.underwater_city",
           "title": "【待填写：话题标题（fantasy.underwater_city）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.underwater_city）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.underwater_city）】",
           "time_tags": [
             "any"
           ],
@@ -830,7 +830,7 @@
         {
           "subtopic_id": "fantasy.time_capsule",
           "title": "【待填写：话题标题（fantasy.time_capsule）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.time_capsule）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.time_capsule）】",
           "time_tags": [
             "any"
           ],
@@ -840,7 +840,7 @@
         {
           "subtopic_id": "fantasy.dream_island",
           "title": "【待填写：话题标题（fantasy.dream_island）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.dream_island）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.dream_island）】",
           "time_tags": [
             "any"
           ],
@@ -850,7 +850,7 @@
         {
           "subtopic_id": "fantasy.star_train",
           "title": "【待填写：话题标题（fantasy.star_train）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.star_train）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.star_train）】",
           "time_tags": [
             "night",
             "late_night"
@@ -861,7 +861,7 @@
         {
           "subtopic_id": "fantasy.toy_kingdom",
           "title": "【待填写：话题标题（fantasy.toy_kingdom）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.toy_kingdom）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.toy_kingdom）】",
           "time_tags": [
             "any"
           ],
@@ -871,7 +871,7 @@
         {
           "subtopic_id": "fantasy.mystery_library",
           "title": "【待填写：话题标题（fantasy.mystery_library）】",
-          "prompt_hint": "【待填写：话题引导提示词（fantasy.mystery_library）】",
+          "prompt_hint": "【待填写：话题引导（fantasy.mystery_library）】",
           "time_tags": [
             "evening",
             "night",
@@ -884,12 +884,12 @@
     },
     {
       "category_id": "environment",
-      "name": "【待填写：分类名称（environment）】",
+      "name": "【待填写：话题分类名称（environment）】",
       "subtopics": [
         {
           "subtopic_id": "environment.dawn_scene",
           "title": "【待填写：话题标题（environment.dawn_scene）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.dawn_scene）】",
+          "prompt_hint": "【待填写：话题引导（environment.dawn_scene）】",
           "time_tags": [
             "early_morning"
           ],
@@ -899,7 +899,7 @@
         {
           "subtopic_id": "environment.morning_start",
           "title": "【待填写：话题标题（environment.morning_start）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.morning_start）】",
+          "prompt_hint": "【待填写：话题引导（environment.morning_start）】",
           "time_tags": [
             "morning"
           ],
@@ -909,7 +909,7 @@
         {
           "subtopic_id": "environment.late_morning_pause",
           "title": "【待填写：话题标题（environment.late_morning_pause）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.late_morning_pause）】",
+          "prompt_hint": "【待填写：话题引导（environment.late_morning_pause）】",
           "time_tags": [
             "late_morning"
           ],
@@ -919,7 +919,7 @@
         {
           "subtopic_id": "environment.lunch_chat",
           "title": "【待填写：话题标题（environment.lunch_chat）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.lunch_chat）】",
+          "prompt_hint": "【待填写：话题引导（environment.lunch_chat）】",
           "time_tags": [
             "noon"
           ],
@@ -929,7 +929,7 @@
         {
           "subtopic_id": "environment.afternoon_energy",
           "title": "【待填写：话题标题（environment.afternoon_energy）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.afternoon_energy）】",
+          "prompt_hint": "【待填写：话题引导（environment.afternoon_energy）】",
           "time_tags": [
             "afternoon"
           ],
@@ -939,7 +939,7 @@
         {
           "subtopic_id": "environment.sunset_transition",
           "title": "【待填写：话题标题（environment.sunset_transition）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.sunset_transition）】",
+          "prompt_hint": "【待填写：话题引导（environment.sunset_transition）】",
           "time_tags": [
             "evening"
           ],
@@ -949,7 +949,7 @@
         {
           "subtopic_id": "environment.evening_review",
           "title": "【待填写：话题标题（environment.evening_review）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.evening_review）】",
+          "prompt_hint": "【待填写：话题引导（environment.evening_review）】",
           "time_tags": [
             "night"
           ],
@@ -959,7 +959,7 @@
         {
           "subtopic_id": "environment.late_night_ideas",
           "title": "【待填写：话题标题（environment.late_night_ideas）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.late_night_ideas）】",
+          "prompt_hint": "【待填写：话题引导（environment.late_night_ideas）】",
           "time_tags": [
             "late_night"
           ],
@@ -969,7 +969,7 @@
         {
           "subtopic_id": "environment.weekday_weekend",
           "title": "【待填写：话题标题（environment.weekday_weekend）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.weekday_weekend）】",
+          "prompt_hint": "【待填写：话题引导（environment.weekday_weekend）】",
           "time_tags": [
             "any"
           ],
@@ -979,7 +979,7 @@
         {
           "subtopic_id": "environment.date_memory",
           "title": "【待填写：话题标题（environment.date_memory）】",
-          "prompt_hint": "【待填写：话题引导提示词（environment.date_memory）】",
+          "prompt_hint": "【待填写：话题引导（environment.date_memory）】",
           "time_tags": [
             "any"
           ],
@@ -990,12 +990,12 @@
     },
     {
       "category_id": "owner_plans",
-      "name": "【待填写：分类名称（owner_plans）】",
+      "name": "【待填写：话题分类名称（owner_plans）】",
       "subtopics": [
         {
           "subtopic_id": "owner_plans.welcome_owner",
           "title": "【待填写：话题标题（owner_plans.welcome_owner）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.welcome_owner）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.welcome_owner）】",
           "time_tags": [
             "any"
           ],
@@ -1005,7 +1005,7 @@
         {
           "subtopic_id": "owner_plans.surprise_idea",
           "title": "【待填写：话题标题（owner_plans.surprise_idea）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.surprise_idea）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.surprise_idea）】",
           "time_tags": [
             "any"
           ],
@@ -1015,7 +1015,7 @@
         {
           "subtopic_id": "owner_plans.shared_activity",
           "title": "【待填写：话题标题（owner_plans.shared_activity）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.shared_activity）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.shared_activity）】",
           "time_tags": [
             "any"
           ],
@@ -1025,7 +1025,7 @@
         {
           "subtopic_id": "owner_plans.conversation_topic",
           "title": "【待填写：话题标题（owner_plans.conversation_topic）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.conversation_topic）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.conversation_topic）】",
           "time_tags": [
             "any"
           ],
@@ -1035,7 +1035,7 @@
         {
           "subtopic_id": "owner_plans.helpful_reminder",
           "title": "【待填写：话题标题（owner_plans.helpful_reminder）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.helpful_reminder）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.helpful_reminder）】",
           "time_tags": [
             "any"
           ],
@@ -1045,7 +1045,7 @@
         {
           "subtopic_id": "owner_plans.gift_choice",
           "title": "【待填写：话题标题（owner_plans.gift_choice）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.gift_choice）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.gift_choice）】",
           "time_tags": [
             "any"
           ],
@@ -1055,7 +1055,7 @@
         {
           "subtopic_id": "owner_plans.welcome_back_plan",
           "title": "【待填写：话题标题（owner_plans.welcome_back_plan）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.welcome_back_plan）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.welcome_back_plan）】",
           "time_tags": [
             "evening",
             "night"
@@ -1066,7 +1066,7 @@
         {
           "subtopic_id": "owner_plans.shared_recipe",
           "title": "【待填写：话题标题（owner_plans.shared_recipe）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.shared_recipe）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.shared_recipe）】",
           "time_tags": [
             "morning",
             "afternoon",
@@ -1078,7 +1078,7 @@
         {
           "subtopic_id": "owner_plans.future_memory",
           "title": "【待填写：话题标题（owner_plans.future_memory）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.future_memory）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.future_memory）】",
           "time_tags": [
             "any"
           ],
@@ -1088,11 +1088,245 @@
         {
           "subtopic_id": "owner_plans.owner_choice_game",
           "title": "【待填写：话题标题（owner_plans.owner_choice_game）】",
-          "prompt_hint": "【待填写：话题引导提示词（owner_plans.owner_choice_game）】",
+          "prompt_hint": "【待填写：话题引导（owner_plans.owner_choice_game）】",
           "time_tags": [
             "any"
           ],
           "requires_history": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "category_id": "life_bedtime",
+      "name": "【待填写：话题分类名称（life_bedtime）】",
+      "trigger_only": true,
+      "subtopics": [
+        {
+          "subtopic_id": "life_bedtime.goodnight",
+          "title": "【待填写：话题标题（life_bedtime.goodnight）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.goodnight）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.wind_down",
+          "title": "【待填写：话题标题（life_bedtime.wind_down）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.wind_down）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.tomorrow",
+          "title": "【待填写：话题标题（life_bedtime.tomorrow）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.tomorrow）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.day_review",
+          "title": "【待填写：话题标题（life_bedtime.day_review）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.day_review）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": true,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.quiet",
+          "title": "【待填写：话题标题（life_bedtime.quiet）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.quiet）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.blanket",
+          "title": "【待填写：话题标题（life_bedtime.blanket）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.blanket）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.dream",
+          "title": "【待填写：话题标题（life_bedtime.dream）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.dream）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.small_ritual",
+          "title": "【待填写：话题标题（life_bedtime.small_ritual）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.small_ritual）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.thanks",
+          "title": "【待填写：话题标题（life_bedtime.thanks）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.thanks）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_bedtime.rest",
+          "title": "【待填写：话题标题（life_bedtime.rest）】",
+          "prompt_hint": "【待填写：话题引导（life_bedtime.rest）】",
+          "time_tags": [
+            "night",
+            "late_night"
+          ],
+          "requires_history": false,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "category_id": "life_wakeup",
+      "name": "【待填写：话题分类名称（life_wakeup）】",
+      "trigger_only": true,
+      "subtopics": [
+        {
+          "subtopic_id": "life_wakeup.greeting",
+          "title": "【待填写：话题标题（life_wakeup.greeting）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.greeting）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.stretch",
+          "title": "【待填写：话题标题（life_wakeup.stretch）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.stretch）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.breakfast",
+          "title": "【待填写：话题标题（life_wakeup.breakfast）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.breakfast）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.new_day",
+          "title": "【待填写：话题标题（life_wakeup.new_day）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.new_day）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.sunshine",
+          "title": "【待填写：话题标题（life_wakeup.sunshine）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.sunshine）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.energy",
+          "title": "【待填写：话题标题（life_wakeup.energy）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.energy）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.morning_ritual",
+          "title": "【待填写：话题标题（life_wakeup.morning_ritual）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.morning_ritual）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.tea",
+          "title": "【待填写：话题标题（life_wakeup.tea）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.tea）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.quiet_start",
+          "title": "【待填写：话题标题（life_wakeup.quiet_start）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.quiet_start）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
+          "enabled": true
+        },
+        {
+          "subtopic_id": "life_wakeup.morning_joke",
+          "title": "【待填写：话题标题（life_wakeup.morning_joke）】",
+          "prompt_hint": "【待填写：话题引导（life_wakeup.morning_joke）】",
+          "time_tags": [
+            "early_morning",
+            "morning"
+          ],
+          "requires_history": false,
           "enabled": true
         }
       ]

@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
+from modules import prompts as p
 import asyncio
 import re
+import unicodedata
 from modules import runtime
-from modules.prompts import WAKE_UP_PROMPT
 from modules import memory as shared_memory
 import time
 from modules.logger import _log_text, logger
@@ -10,6 +11,7 @@ from modules.media import extract_image_urls
 from modules.qq.text import clean_group_message
 from modules.qq.faces import filter_qq_faces
 from modules.commands import COMMAND_EXECUTOR, command_router
+from modules.settings import CHOCOLA_APP_ID, VANILLA_APP_ID
 
 class RoutingMixin:
     @staticmethod
@@ -55,11 +57,41 @@ class RoutingMixin:
                                  or str(member_openid or "") == known_openid):
                 return True
 
-        if known_openid:
-            content = getattr(message, "content", "") or ""
-            if known_openid in re.findall(r"<@!?([^>]+)>", content):
-                return True
+        content = getattr(message, "content", "") or ""
+        raw_mention_ids = re.findall(r"<@!?([^>]+)>", content)
+        raw_mention_ids.extend(re.findall(
+            r'<qqbot-at-user\b[^>]*\b(?:id|openid|member_openid)\s*=\s*["\']?([^"\'\s/>]+)',
+            content, re.IGNORECASE,
+        ))
+        if any(
+            (robot_id and mention_id == robot_id)
+            or (known_openid and mention_id == known_openid)
+            for mention_id in raw_mention_ids
+        ):
+            return True
         return False
+
+    def _group_message_mentions_peer_bot(self, message):
+        """识别被 @ 的另一只 Bot；不能把 @ 另一只 Bot 误当作 @ 普通群成员。"""
+        peer_app_id = CHOCOLA_APP_ID if runtime.BOT_NAME == "香子兰" else VANILLA_APP_ID
+        peer_app_id = str(peer_app_id or "").strip()
+        if not peer_app_id:
+            return False
+
+        for mention in getattr(message, "mentions", None) or []:
+            mention_id = getattr(mention, "id", None)
+            member_openid = getattr(mention, "member_openid", None)
+            if (str(mention_id or "") == peer_app_id
+                    or str(member_openid or "") == peer_app_id):
+                return True
+
+        content = getattr(message, "content", "") or ""
+        raw_mention_ids = re.findall(r"<@!?([^>]+)>", content)
+        raw_mention_ids.extend(re.findall(
+            r'<qqbot-at-user\b[^>]*\b(?:id|openid|member_openid)\s*=\s*["\']?([^"\'\s/>]+)',
+            content, re.IGNORECASE,
+        ))
+        return peer_app_id in raw_mention_ids
 
     @staticmethod
     def _message_explicitly_calls_bot_by_name(content, bot_name):
@@ -88,6 +120,13 @@ class RoutingMixin:
             if self._message_explicitly_calls_bot_by_name(content, name)
         }
 
+    @staticmethod
+    def _allows_optional_participation(user_text, *, public_mode, explicit_wake):
+        # Only exactly one distinct full role name in cleaned ordinary public text.
+        # Explicit calls and @ stay on their original mandatory route.
+        return (public_mode and not explicit_wake and
+                sum(name in user_text for name in ("香子兰", "巧克力")) == 1)
+
     def _claim_human_activity(self, message):
         group_id = str(getattr(message, "group_openid", "") or "")
         message_id = str(getattr(message, "id", "") or "")
@@ -114,21 +153,55 @@ class RoutingMixin:
             return True
         return message_id == self._latest_human_group_message_id
 
-    async def _record_human_activity(self, message, interrupt_banter=True):
-        """真人群消息刷新主人在场时间，并持久化本 Bot 的主动发送目标。"""
+    @staticmethod
+    def _has_meaningful_interrupt_text(content):
+        """仅判断是否含有真正的文字/数字；Emoji、符号、标点和 QQ @ 标签不算正文。"""
+        text = content or ""
+        # 两种 QQ 群 @ 表示形式都只用于路由，不作为可中断队列的正文。
+        text = re.sub(r"<@!?[^>]+>", "", text)
+        text = re.sub(r"</?qqbot-at-user\b[^>]*>", "", text, flags=re.IGNORECASE)
+        # Keycap Emoji（例如 1️⃣、#️⃣）含有数字/井号底字符，需先整体移除。
+        text = re.sub(r"[#*0-9]\ufe0f?\u20e3", "", text)
+        # Emoji 的符号、变体选择符、ZWJ、肤色修饰符等不会落入 L/N 类别。
+        # 只要剩余内容中存在 Unicode 字母或数字，就视为有效文字。
+        return any(unicodedata.category(char)[0] in ("L", "N") for char in text)
+
+    def _group_message_interrupt_state(self, message, is_bot_target=False):
+        """返回 (有正文文字, 是否定向其他成员)；不改变实际送入模型的原始正文。"""
+        filtered_text, _ = filter_qq_faces(message)
+        has_text = self._has_meaningful_interrupt_text(filtered_text)
+        has_mention = self._group_message_has_any_mention(message)
+        mentions_a_bot = (
+            is_bot_target
+            or self._group_message_mentions_this_bot(message)
+            or self._group_message_mentions_peer_bot(message)
+        )
+        directed_to_other = has_mention and not mentions_a_bot
+        return has_text, directed_to_other
+
+    async def _record_human_activity(self, message, interrupt_banter=True, is_bot_target=False):
+        """只有有效文字且并非发给其他群成员的消息，才能淘汰当前回复/自主聊天队列。"""
         if self._group_author_is_bot(message):
             return
+
+        has_text, directed_to_other = self._group_message_interrupt_state(
+            message, is_bot_target=is_bot_target
+        )
+
         # Deduplicate before changing the local latest ID: a delayed duplicate must never rewind it.
         if not self._claim_human_activity(message):
             return
         received_at = time.time()
         message_id = str(getattr(message, "id", "") or "").strip()
-        if message_id:
+        should_interrupt = has_text and not directed_to_other
+
+        # 只有真正发给机器人的有效文字才能成为“最新消息”，淘汰正在生成或等待发送的旧回复。
+        if should_interrupt and message_id:
             previous_id = self._latest_human_group_message_id
             self._latest_human_group_message_id = message_id
             if previous_id and previous_id != message_id:
                 logger.debug(
-                    "本 Bot 收到更新的主人消息，旧排队请求将失效 | bot=%s | previous_id=%s | latest_id=%s",
+                    "本 Bot 收到新的有效文字消息，旧排队请求将失效 | bot=%s | previous_id=%s | latest_id=%s",
                     runtime.BOT_NAME, previous_id, message_id,
                 )
         self._last_group_api = getattr(message, "_api", None) or self._last_group_api or getattr(self, "api", None)
@@ -141,9 +214,29 @@ class RoutingMixin:
                 )
             except Exception:
                 logger.exception("持久化群发送目标失败 | bot=%s", runtime.BOT_NAME)
-        # A newer local event may have arrived while saving the group target.
-        if message_id and not self._is_latest_local_group_message(message_id):
+
+        # 纯媒体、Emoji、QQ 表情/贴纸或只有 @ 标记的消息不触碰回复队列。
+        if not has_text:
+            logger.debug(
+                "收到无有效文字的群消息，不中断自主聊天或双 Bot 回复队列 | bot=%s | message_id=%s",
+                runtime.BOT_NAME, message_id or "unknown",
+            )
             return
+
+        # @ 其他成员的消息属于群成员之间的交流，必须完全排除在“主人重新出现”检测之外。
+        # 不能只传 interrupt_banter=False：record_human_group_message 仍会更新
+        # last_human_message_at，而 /r 状态机也会据此判定主人返回并取消后续轮次。
+        if directed_to_other:
+            logger.info(
+                "收到定向其他群成员的 @ 消息，完全忽略队列中断及主人返回检测 | bot=%s | message_id=%s",
+                runtime.BOT_NAME, message_id or "unknown",
+            )
+            return
+
+        if message_id and not self._is_latest_local_group_message(message_id):
+            # A newer interrupting text event may have arrived while saving the group target.
+            return
+
         try:
             await asyncio.to_thread(
                 shared_memory.context_memory.record_human_group_message,
@@ -226,7 +319,7 @@ class RoutingMixin:
         life_prompt = ""
         just_woke = await asyncio.to_thread(shared_memory.context_memory.consume_just_woke, runtime.BOT_NAME)
         if just_woke:
-            life_prompt = WAKE_UP_PROMPT
+            life_prompt = p.WAKE_UP_PROMPT
         filtered_text, had_face = filter_qq_faces(message)
         user_text = clean_group_message(filtered_text)
         if public_mode:
@@ -258,5 +351,7 @@ class RoutingMixin:
             session_key, context, user_text, "群聊", send_reply,
             remember_group=True, image_urls=image_urls, message=message,
             life_prompt=life_prompt, user_timestamp=user_timestamp,
+            participation=self._allows_optional_participation(
+                user_text, public_mode=public_mode, explicit_wake=explicit_wake),
         )
 

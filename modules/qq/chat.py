@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
+from modules import prompts as p
 import json
 import hashlib
 import asyncio
 from modules import runtime
-from modules.prompts import IMAGE_ONLY_USER_MESSAGE
 from modules import memory as shared_memory
 import time
 from modules.commands import COMMAND_EXECUTOR, CommandContext, command_router
 from modules.deepseek import _find_first_reply_for_same_turn, call_deepseek
 from modules.emotion import is_important_emotion
+from modules.life.state import life_status_prompt
 from modules.logger import _log_text, logger
 from modules.media import _image_text_marker, download_qq_images_as_data_urls
 from modules.settings import CONTEXT_HISTORY_LIMIT, CONTEXT_MEMORY_FILE
@@ -30,7 +31,7 @@ class ChatMixin:
 
     async def _process_chat_message(
         self, session_key, context, user_text, chat_kind, send_reply,
-        remember_group=False, image_urls=None, message=None, life_prompt="", user_timestamp=None,
+        remember_group=False, image_urls=None, message=None, life_prompt="", user_timestamp=None, participation=False,
     ):
         """统一入口：沿用原双 Bot 路由和共享回复锁；本进程收到新消息时淘汰自己的旧请求。"""
         user_timestamp = user_timestamp if user_timestamp is not None else time.time()
@@ -94,8 +95,8 @@ class ChatMixin:
                     logger.exception("图片读取失败后向 QQ 发送提示失败 | context=%s", context)
                 return
 
-        # Only an exact group/message identifier can deduplicate persistence.
-        # Different app-local IDs are deliberately NOT guessed to be the same event.
+        # App-local IDs deduplicate same-app deliveries. Shared history pairs
+        # the two bots' receipts using their receive timestamps under its write lock.
         group_id = getattr(message, "group_openid", None) if remember_group else None
         message_key = hashlib.sha256(json.dumps([str(group_id), str(group_message_id)], separators=(",", ":")).encode()).hexdigest() if group_id and group_message_id else None
         # Local message IDs are never compared between QQ applications for routing.
@@ -105,12 +106,12 @@ class ChatMixin:
                 await self._process_chat_message_locked(
                     session_key, context, user_text, chat_kind, send_reply,
                     remember_group=remember_group, image_data_urls=image_data_urls, life_prompt=life_prompt,
-                    group_message_id=group_message_id, user_timestamp=user_timestamp, message_key=message_key,
+                    group_message_id=group_message_id, user_timestamp=user_timestamp, message_key=message_key, participation=participation,
                 )
 
     async def _process_chat_message_locked(
         self, session_key, context, user_text, chat_kind, send_reply,
-        remember_group, image_data_urls=None, life_prompt="", group_message_id=None, user_timestamp=None, message_key=None,
+        remember_group, image_data_urls=None, life_prompt="", group_message_id=None, user_timestamp=None, message_key=None, participation=False,
     ):
         # 最新消息优先：本进程在等待回复锁期间若收到新消息，旧请求拿到锁后立即退出。
         if remember_group and group_message_id:
@@ -150,7 +151,7 @@ class ChatMixin:
                 if image_count else user_text
             )
             request_user_text = (
-                ("{} {}".format(memory_user_text, IMAGE_ONLY_USER_MESSAGE if not user_text else "")).strip()
+                ("{} {}".format(memory_user_text, p.IMAGE_ONLY_USER_MESSAGE if not user_text else "")).strip()
                 if image_count else user_text
             )
             paired_first_reply = None
@@ -187,11 +188,19 @@ class ChatMixin:
                 logger.exception("情感文件读取失败，临时参考 0；原文件不会被覆盖 | context=%s", context)
                 previous_score = 0
                 previous_score_valid = False
+            # 在回复锁内读取最新共享状态，避免排队期间对方已入睡/醒来却使用旧状态。
+            if remember_group:
+                snapshot = await asyncio.to_thread(shared_memory.context_memory.get_life_snapshot)
+                life_prompt = (life_prompt + "\n" + life_status_prompt(snapshot)).strip()
             # Cancellation does not stop the synchronous HTTP call. Drain before unlocking.
-            answer, next_score = await finish_inflight(asyncio.to_thread(
+            participation = bool(remember_group and participation)
+            result = await finish_inflight(asyncio.to_thread(
                 call_deepseek, request_user_text, context, request_history,
-                remember_group, image_data_urls, False, paired_first_reply, previous_score, life_prompt
+                remember_group, image_data_urls, False, paired_first_reply, previous_score, life_prompt,
+                participation=participation,
             ))
+            answer, next_score = result[:2]
+            should_reply = result[2] if participation else True
             # 生成期间若本进程收到主人新消息，丢弃旧结果，不保存情感分数/历史，也不发送过期回复。
             if remember_group and group_message_id:
                 try:
@@ -208,6 +217,22 @@ class ChatMixin:
                         runtime.BOT_NAME, context, group_message_id,
                     )
                     return
+
+            if not should_reply:
+                # No outbound attempt, no fake assistant message or emotion update.
+                # Preserve the real user message even if both roles choose silence.
+                try:
+                    persisted = await finish_inflight(asyncio.to_thread(
+                        shared_memory.context_memory.add_turn, session_key, memory_user_text, None,
+                        bot_name=runtime.BOT_NAME, user_timestamp=user_timestamp, message_key=message_key,
+                    ))
+                    if not persisted:
+                        logger.warning("不参与时真人消息保存失败 | context=%s", context)
+                except Exception:
+                    # A local persistence error must not turn a silence decision into speech.
+                    logger.exception("不参与时真人消息保存异常 | context=%s", context)
+                logger.info("角色自主选择不参与 | bot=%s | context=%s", runtime.BOT_NAME, context)
+                return
 
             logger.info(
                 "AI 完整回复（%s） | context=%s | chars=%s | text=%s",

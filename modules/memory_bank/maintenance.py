@@ -1,7 +1,9 @@
-"""Legacy maintenance entry point: no persistent queue remains to reset."""
+"""Manual maintenance entry point; lifecycle runs in the existing memory worker."""
+from modules.memory_bank.storage import run_lifecycle_maintenance
 from modules.logger import logger
 
 
 def main():
-    logger.info('已取消历史世代；每次正常启动自动创建新的待提取队列，无需手动重置。')
+    result = run_lifecycle_maintenance()
+    logger.info('原子记忆生命周期维护完成 | %s', result)
     return 0

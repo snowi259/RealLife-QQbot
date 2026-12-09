@@ -4,7 +4,7 @@
 
 **轻量化的拟真 QQ 机器人框架，让 Bot 不仅能够回复消息，还拥有自己的情绪、作息和社交互动。**
 
-`Python` · `QQ Bot SDK` · `DeepSeek API` · `Memory Reliability Update` · `Release: 1.0-hotfix` · [MIT License](LICENSE)
+`Python` · `QQ Bot SDK` · `DeepSeek API` · `Atomic Memory & Lifestyle Update` · `Release: 2.0` · [AGPL-3.0](LICENSE)
 
 ## 项目简介
 
@@ -14,7 +14,7 @@ RealLife-QQbot 尝试在尽量精简的技术架构下，为 QQ 机器人实现�
 
 **关于开源版本：** 本仓库公开机器人框架及其运行机制，不公开原版人格设定、模型提示词和随机话题文案，也不包含真实账号凭据或历史聊天数据。所有预设提示词均替换为用途说明，需要使用者自行填写。代码中的 `vanilla` / `chocola` 及 `香子兰` / `巧克力` 是当前版本保留的内部角色标识，用于路由、状态和旧版数据兼容，并不代表本仓库提供了对应角色的人格设定。
 
-**本次更新：** 基于 `QQbot_memory_reliability_full.zip`，加入历史档案保护、独立长期记忆进程、重大情感事件标记、混合检索、跨批次事件更新、待审核记忆处理、摘要更新、日期区分及双 Bot 历史去重；保留原有对话、情感、作息及自主聊天机制。支持 DeepSeek、DashScope 与 OpenAI 兼容请求配置及缓存用量统计。
+**本次更新：** 基于 2026-12-09 的新版源码，复用并适配 LivingMemory 原子记忆、生命周期及检索设计，使用 SQLite v6、FTS5/BM25 与 RRF；增加持久化历史处理位置、重启补提取、严格函数回复及摘要综合、模型自主发言选择、作息事件和自定义话题。模型接口收敛为 DeepSeek。自 2.0 起采用 AGPL-3.0，见第 9 节及 [NOTICE](NOTICE.md)。
 
 ## 目录
 
@@ -33,12 +33,12 @@ RealLife-QQbot 尝试在尽量精简的技术架构下，为 QQ 机器人实现�
 | 功能 | 实现方式 |
 | --- | --- |
 | 自然对话（Conversation） | 支持群聊 @、公屏文字、开头点名和 C2C 私聊；可引用共享群聊上下文，图片输入受共享 `/i` 开关、消息类型及模型视觉能力限制。 |
-| 情绪系统（Mood） | 两个 Bot 分别维护 -100 至 100 的情感数值，由模型输出情感标签；具备数值校验、缺失分数补取机制，`/stats` 同时显示两个 Bot 的数值。 |
+| 情绪系统（Mood） | 两个 Bot 分别维护 -100 至 100 的情感数值，由模型通过严格函数输出独立整数；具备结构与范围校验及一次完整回复重试，`/stats` 同时显示两个 Bot 的数值。 |
 | 生活模拟（Lifestyle） | 模拟每天 24:00 夜间睡眠、白天随机小睡、自然醒来及被明确呼唤唤醒；夜间唤醒后连续 30 分钟没有真人群消息会重新进入睡眠。 |
 | 双 Bot 互动（Bot Interaction） | 两个独立角色共享群聊记忆，通过跨进程回复协调锁控制发言顺序，能够相互接话，并在满足条件时自主开启多轮对话。 |
 | 图片识别与表情过滤（Image & Face Handling） | `/i` 控制两个 Bot 共用的图片识别开关，默认关闭；过滤明确标记的 QQ 表情/贴纸，避免将其误当作普通图片。 |
-| 随机话题（Random Topics） | 10 个分类、100 个可自定义子话题，支持时段权重、近期去重、话题冷却及自然发言序列。 |
-| 长期记忆（Long-term Memory） | 独立进程批量提取、SQLite 证据与记忆存储、关键词/回忆问句/意图/上下文混合检索，支持纠正、合并、事件日期及连续摘要。 |
+| 随机话题（Random Topics） | 12 个分类、120 个可自定义子话题，支持时段权重、近期去重、话题冷却及自然发言序列。 |
+| 长期记忆（Long-term Memory） | 独立进程批量提取、SQLite 证据与记忆存储、事件与原子事实双层结构、FTS5/BM25 + RRF、证据关系、生命周期与事件摘要综合。 |
 | 缓存与预算（Cache & Budget） | 稳定提示前缀、实际 API 缓存统计、已知模型的输入预算控制；不自行缓存模型回复。 |
 | 轻量化架构（Lightweight Architecture） | 两个直接依赖、Python 多进程与异步调度、本地 JSON 与 SQLite、跨进程文件锁、回复协调锁及模块化代码。 |
 
@@ -66,7 +66,7 @@ flowchart TD
 
 群聊回复可依据另一 Bot 的实际发言进行接话，新真人消息可淘汰旧排队请求。自主聊天区分连续同一角色发言与切换角色发言，避免将本角色上一句错误归属给另一角色。机器人群消息过滤、事件去重、多人对白检测与重试、共享文件原子写入、跨进程文件锁及回复协调锁共同支持协作流程。QQ 表情过滤只处理具有明确 QQ 表情/贴纸标记的内容，不会把普通 Unicode Emoji 或一般方括号文本误判为表情。
 
-私聊不读取或写入共享群聊历史，但会更新当前 Bot 的情感状态。图片识别由两个 Bot 共用的 `/i` 开关控制，默认关闭；开启后，支持的 @ 群消息和 C2C 私聊图片才会提交模型，普通无 @ 公屏消息及直接点名消息仍忽略附件。程序提供 `/stats`、`/admin`、`/i`、`/r` 命令以及旧版记忆迁移功能。
+私聊不读取或写入共享群聊历史，但会更新当前 Bot 的情感状态。图片识别由两个 Bot 共用的 `/i` 开关控制，默认关闭；开启后，支持的 @ 群消息和 C2C 私聊图片才会提交模型，普通无 @ 公屏消息及直接点名消息仍忽略附件。程序提供 `/stats`、`/admin`、`/i`、`/r` 命令以及历史 JSON 兼容读取（不迁移旧版长期记忆数据库）。
 
 普通群聊与自主聊天共用回复协调槽位，按发送结果提交历史；读取最新历史失败时不使用旧快照继续生成。记忆进程不占用 Bot 回复锁进行模型请求，记忆整理失败不会直接关闭两 Bot。
 
@@ -75,15 +75,18 @@ flowchart TD
 ```text
 RealLife-QQbot/
 ├── main.py                         # 启动入口
-├── VERSION                         # 开源发行版本号（1.0-hotfix）
+├── VERSION                         # 开源发行版本号（2.0）
 ├── .env.example                    # 环境变量模板
 ├── .gitignore                      # 防止提交凭据及本地数据
 ├── requirements.txt                # Python 第三方依赖
 ├── README.md
-├── LICENSE                         # MIT
+├── LICENSE                         # AGPL-3.0
+├── NOTICE.md                       # 上游及修改声明
+├── LICENSES/                       # 历史 MIT 许可声明
+├── RELEASE_UPDATE.md               # 发行说明
 ├── config/
 │   ├── random_chat_config.json      # 自主聊天权重、轮次与去重参数
-│   └── random_topics.json           # 100 个子话题模板
+│   └── random_topics.json           # 120 个子话题模板
 └── modules/
     ├── __init__.py
     ├── launcher.py                 # 双进程启动和退出管理
@@ -91,32 +94,27 @@ RealLife-QQbot/
     ├── runtime.py                  # 当前进程 Bot 身份、模型凭据及人格
     ├── prompts.py                  # 全部固定提示词用途占位符
     ├── deepseek.py                 # 请求组装、模型调用、回复重试
-    ├── emotion.py                  # 情感标签解析及数值校验
+    ├── emotion.py                  # 情感整数校验与重大事件标记
     ├── memory.py                   # 共享历史和持久化
     ├── file_lock.py                # 跨进程文件锁
     ├── commands.py                 # 命令注册和分发
     ├── media.py                    # 图片提取、下载与校验
     ├── logger.py                   # 日志
     ├── api/
-    │   ├── __init__.py
-    │   └── client.py               # 服务商选择与请求参数
+    │   └── client.py               # DeepSeek 请求与严格函数输出
     ├── cache/
-    │   ├── __init__.py
     │   ├── prefix.py               # 稳定提示前缀统计
     │   └── statistics.py           # API 实际 Token / 缓存用量统计
     ├── context/
-    │   ├── __init__.py
     │   ├── budget.py               # 输入预算估算
     │   └── builder.py              # 长期记忆读取与注入
     ├── memory_bank/
-    │   ├── __init__.py
-    │   ├── schema.py               # SQLite 表结构及旧库兼容
+    │   ├── schema.py               # SQLite v6 表结构与版本校验
     │   ├── storage.py              # 证据、记忆、摘要与批次事务
     │   ├── extractor.py            # 独立模型提取请求
-    │   ├── consolidation.py        # 模型输出校验
-    │   ├── conflicts.py            # 关联候选、纠正与冲突检查
+    │   ├── atoms.py                # 原子类型、TTL 与时间衰减
+    │   ├── lifecycle.py            # 强化、休眠、遗忘与清理
     │   ├── retrieval.py            # 混合检索
-    │   ├── intent.py               # 回忆意图识别
     │   ├── temporal.py             # 事件日期与对话日期
     │   ├── scheduler.py            # 独立记忆进程
     │   └── maintenance.py          # 旧维护命令兼容入口
@@ -192,33 +190,28 @@ Copy-Item .env.example .env
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `VANILLA_APP_ID` | 空，必填 | Bot A 的 QQ App ID |
-| `VANILLA_APP_SECRET` | 空，必填 | Bot A 的 QQ App Secret |
-| `CHOCOLA_APP_ID` | 空，必填 | Bot B 的 QQ App ID，不能和 A 相同 |
-| `CHOCOLA_APP_SECRET` | 空，必填 | Bot B 的 QQ App Secret |
-| `VANILLA_DEEPSEEK_API_KEY` | 空，必填 | Bot A 的模型 API Key |
-| `CHOCOLA_DEEPSEEK_API_KEY` | 空，必填 | Bot B 的模型 API Key |
-| `VANILLA_GROUP_OPENID` | 空，可选 | Bot A 的主动群发目标 OpenID |
-| `CHOCOLA_GROUP_OPENID` | 空，可选 | Bot B 的主动群发目标 OpenID |
-| `API_BASE_URL` | 按模型选择 | 优先使用；为空时回退旧变量或服务商默认地址 |
-| `DEEPSEEK_BASE_URL` | 空，可选 | 旧版基址兼容变量；优先级低于 `API_BASE_URL` |
-| `MODEL` | `deepseek-chat` | 聊天模型名；不会自动替换成其他模型 |
-| `API_PROVIDER` | `auto` | `auto` / `deepseek` / `dashscope` / `openai` |
-| `CACHE_ENABLED` | `true` | 稳定提示前缀布局及缓存用量统计 |
-| `ENABLE_THINKING` | `false` | `1/true/yes/on` 表示启用思考模式，其他值关闭 |
-| `CONTEXT_HISTORY_LIMIT` | `20` | 发给模型的最近历史消息条数，最小 2 |
-| `CONTEXT_MEMORY_FILE` | `data/group_context_memory.json` | 共享记忆路径，相对路径以项目根目录解析 |
-| `LIFE_TIMEZONE_OFFSET_HOURS` | `8` | 固定 UTC 偏移，支持小数，范围 -12 至 +14 |
-| `MEMORY_ENABLED` | `true` | 是否启用 SQLite 长期记忆及记忆读取 |
-| `MEMORY_API_KEY` | 空，可选 | 长期记忆整理的模型密钥；未填则不启动整理进程，正常聊天继续 |
-| `MEMORY_MODEL` | `same` | `same` 或空表示使用 `MODEL`，也可单独指定 |
-| `MEMORY_API_BASE_URL` | 跟随聊天基址 | 独立记忆 API 基址 |
-| `MEMORY_API_PROVIDER` | `auto` | 记忆模型服务商配置 |
-| `MEMORY_DATABASE_FILE` | `data/memory_bank.sqlite3` | SQLite 数据库路径，不能与历史 JSON 相同 |
-| `MEMORY_EXTRACT_BATCH_SIZE` | `30` | 每批新增历史记录数（不是对话轮数），最小 1 |
-| `MEMORY_RETRIEVAL_LIMIT` | `5` | 每次长期记忆检索数量，限制为 1–5 |
+| `VANILLA_APP_ID` | 空 | Bot A 的 QQ App ID |
+| `VANILLA_APP_SECRET` | 空 | Bot A 的 QQ App Secret |
+| `CHOCOLA_APP_ID` | 空 | Bot B 的 QQ App ID，不能和 A 相同 |
+| `CHOCOLA_APP_SECRET` | 空 | Bot B 的 QQ App Secret |
+| `VANILLA_DEEPSEEK_API_KEY` | 空 | Bot A 的模型 API Key |
+| `CHOCOLA_DEEPSEEK_API_KEY` | 空 | Bot B 的模型 API Key |
+| `VANILLA_GROUP_OPENID` | 空 | Bot A 的主动群发目标 OpenID（可选） |
+| `CHOCOLA_GROUP_OPENID` | 空 | Bot B 的主动群发目标 OpenID（可选） |
+| `MODEL` | `deepseek-chat` | 聊天模型名，按实际 API 支持配置 |
+| `CACHE_ENABLED` | `true` | 稳定前缀与缓存统计 |
+| `CONTEXT_HISTORY_LIMIT` | `20` | 最近短期历史消息条数，最小 2 |
+| `CONTEXT_MEMORY_FILE` | `data/group_context_memory.json` | 共享历史 JSON |
+| `LIFE_TIMEZONE_OFFSET_HOURS` | `8` | 固定 UTC 偏移，-12 至 +14 |
+| `MEMORY_ENABLED` | `true` | 是否启用长期记忆；占位提示词未配置时建议 false |
+| `MEMORY_API_KEY` | 空 | 独立记忆模型密钥 |
+| `MEMORY_MODEL` | `deepseek-flash` | same 或空使用 MODEL |
+| `MEMORY_DATABASE_FILE` | `data/memory_bank.sqlite3` | 独立 SQLite v6 路径 |
+| `MEMORY_EXTRACT_BATCH_SIZE` | `30` | 新历史每批记录数，最小 1 |
+| `MEMORY_RETRIEVAL_LIMIT` | `5` | 召回上限 1–5 |
+| `QQBOT_LOG_RETENTION_DAYS` | `30` | 日志保留天数，0 的行为见 logger.py |
 
-API 基址自动追加 `/chat/completions`（已包含则不重复追加）。`qwen-` 模型的默认地址为 `https://dashscope.aliyuncs.com/compatible-mode/v1`，其他模型默认 `https://api.deepseek.com`。`deepseek` 请求包含 `thinking` 扩展；`dashscope` / `openai` 不使用该 DeepSeek 扩展。请按服务商实际能力选择模型，尤其是图片输入及上下文长度。若使用不同服务商的记忆模型，需同时配置其基址、Key 与 provider。
+聊天使用固定 `https://api.deepseek.com/beta/chat/completions` 严格函数接口；普通记忆提取使用官方普通接口，摘要综合使用严格函数接口。非思考模式由程序控制，不再读取 `API_BASE_URL`、`API_PROVIDER`、`ENABLE_THINKING` 等旧变量。支持的模型名单以 `modules/api/client.py` 为准；旧模型名是否仍可调用取决于 API 服务。
 
 注意：两个 QQ 应用看到的同一个群的 OpenID 可能不同。此值不是普通 QQ 群号。留空时每个 Bot 在收到真人群消息后自动记录自己的群目标，也可从共享记忆恢复。后续接收其他群消息仍会更新目标，因此这并不是群聊白名单。
 
@@ -244,44 +237,81 @@ Windows 如果没有激活虚拟环境，使用：
 
 | 字符串 | 生效位置/用途 |
 | --- | --- |
-| `VANILLA_SYSTEM_PROMPT` | Bot A 基础人格、身份、语言风格和互动边界 |
-| `CHOCOLA_SYSTEM_PROMPT` | Bot B 基础人格、身份、语言风格和互动边界 |
-| `EMOTION_AXIS_RULES` | 情感数轴含义、判断规则和数值变化约束 |
-| `ADMIN_MODE_PROMPT` | 共享管理模式开启时的行为设定 |
-| `FOLLOWUP_GUIDANCE_PROMPT` | 双 Bot 同轮第二位发言者的接话规则 |
-| `GROUP_HISTORY_CONTEXT_PROMPT` | 群聊历史引用、身份标注和当前消息定位 |
-| `GROUP_CHAT_CONTEXT_PROMPT` | 普通群聊身份区分和回复边界 |
-| `AUTONOMOUS_CHAT_CONTEXT_PROMPT` | 自主聊天身份区分和任务边界 |
-| `SINGLE_SPEAKER_RETRY_PROMPT` | 多人对白或空回复时的单角色纠正 |
-| `EMOTION_OUTPUT_PROTOCOL_PROMPT` | 正常回复的情感输出协议说明（参阅 README） |
-| `EMOTION_OUTPUT_REMINDER_PROMPT` | 本轮情感标签输出提醒 |
-| `EMOTION_RECOVERY_SYSTEM_PROMPT` | 独立情感补取的任务与证据使用说明 |
-| `EMOTION_RECOVERY_OUTPUT_PROMPT` | 情感补取的整数输出格式说明 |
-| `IMAGE_ONLY_USER_MESSAGE` | 只有图片时的默认模型输入 |
-| `WAKE_UP_PROMPT` | 明确唤醒后的临时生活状态 |
-| `AUTONOMOUS_MANUAL_TASK_PROMPT` | 手动触发自主对话的任务说明 |
-| `AUTONOMOUS_AUTO_TASK_PROMPT` | 自动触发自主对话的任务说明 |
-| `AUTONOMOUS_TASK_PROMPT` | 自主聊天话题及行为边界 |
-| `AUTONOMOUS_LIFE_PROMPT` | 自主聊天生活场景及互动边界 |
-| `AUTONOMOUS_HISTORY_PROMPT` | 需要参考历史的自主话题附加说明 |
-| `AUTONOMOUS_CONTINUATION_PROMPT` | 同一 Bot 连续发言的衔接规则 |
-| `BANTER_FALLBACK_TOPIC_TITLE` | 未提供话题标题时的备用标题 |
-| `BANTER_FALLBACK_TOPIC_PROMPT` | 未提供话题引导时的备用提示词 |
-| `MEMORY_EXTRACTION_PROMPT` | 长期记忆提取、连续摘要、证据引用、冲突纠正、合并删除、事件日期及 JSON 输出协议说明（参阅 README） |
-| `MEMORY_INJECTION_PROMPT` | 长期记忆引用、当前证据优先、争议和待审核状态、日期与真实性边界说明 |
+| `VANILLA_SYSTEM_PROMPT` | Bot A 基础人格和语言风格 |
+| `CHOCOLA_SYSTEM_PROMPT` | Bot B 基础人格和语言风格 |
+| `EMOTION_AXIS_RULES` | 情感数轴含义与判定规则 |
+| `ADMIN_MODE_PROMPT` | 共享管理模式行为 |
+| `FOLLOWUP_GUIDANCE_PROMPT` | 同轮第二位 Bot 接话说明 |
+| `IMAGE_ONLY_USER_MESSAGE` | 仅图片消息的默认模型输入 |
+| `GROUP_HISTORY_CONTEXT_PROMPT` | 群聊历史引用和身份边界 |
+| `EMOTION_OUTPUT_PROTOCOL_PROMPT` | 严格回复函数及情感输出说明 |
+| `PARTICIPATION_OUTPUT_PROMPT` | 可选参与 should_reply 字段含义 |
+| `AUTONOMOUS_OUTPUT_PROMPT` | 自主聊天 continue_dialogue 和 next_speaker 字段含义 |
+| `GROUP_CHAT_CONTEXT_PROMPT` | 普通群聊角色及回复边界 |
+| `AUTONOMOUS_CHAT_CONTEXT_PROMPT` | 自主聊天角色及回复边界 |
+| `PARTICIPATION_PROMPT` | 可选参与判断说明 |
+| `SINGLE_SPEAKER_RETRY_PROMPT` | 结构或单人台词校验失败时的纠错 |
+| `EMOTION_OUTPUT_REMINDER_PROMPT` | 本轮严格输出及情感字段提醒 |
+| `AUTONOMOUS_OUTPUT_REMINDER_PROMPT` | 自主聊天字段输出提醒 |
+| `PARTICIPATION_OUTPUT_REMINDER_PROMPT` | 可选参与字段输出提醒 |
+| `MEMORY_SEMANTICS_PROMPT` | 记忆保真、主客体、来源与语义一致性规则 |
+| `MEMORY_COMPRESSION_PROMPT` | 事件摘要综合和原子覆盖检查规则 |
+| `MEMORY_EXTRACTION_PROMPT` | 事件和原子提取、更新、纠正、证据、日期及 JSON 输出协议 |
+| `MEMORY_RETRY_PROMPT` | 记忆输出校验失败后的重新提取说明 |
+| `MEMORY_INJECTION_PROMPT` | 事件摘要和原子事实引用、证据边界 |
+| `LIFE_STATUS_PROMPT` | 实时生活状态数据的使用说明 |
+| `WAKE_UP_PROMPT` | 真人明确唤醒后的状态和回复 |
+| `BANTER_FALLBACK_TOPIC_TITLE` | 缺少话题时的备用标题 |
+| `BANTER_FALLBACK_TOPIC_PROMPT` | 缺少话题时的备用引导 |
+| `NAP_START_TASK_PROMPT` | 小睡前交流任务 |
+| `NAP_WAKE_TASK_PROMPT` | 自然睡醒任务 |
+| `AUTONOMOUS_MANUAL_TASK_PROMPT` | 手动触发交流任务 |
+| `BEDTIME_TASK_PROMPT` | 夜间睡前交流任务 |
+| `MORNING_TASK_PROMPT` | 早晨起床交流任务 |
+| `AUTONOMOUS_AUTO_TASK_PROMPT` | 自动自主聊天任务 |
+| `AUTONOMOUS_TASK_PROMPT` | 自主聊天话题与回复边界 |
+| `AUTONOMOUS_LIFE_PROMPT` | 自主生活交流行为边界 |
+| `AUTONOMOUS_HISTORY_PROMPT` | 需要历史的自主话题资料使用 |
+| `AUTONOMOUS_END_PROMPT` | 自主结束意愿与双方参与约束 |
+| `AUTONOMOUS_HANDOFF_PROMPT` | 自主发言交接与连续发言约束 |
+| `NAP_LIFE_PROMPT` | 小睡生活事件的回复边界 |
+| `NAP_WAKE_PROMPT` | 自然小睡醒来时的回复 |
+| `NAP_PREPARE_PROMPT` | 小睡者第一句准备入睡 |
+| `NAP_CLOSE_PROMPT` | 小睡者收尾准备入睡 |
+| `NAP_PARTNER_PROMPT` | 同伴准备小睡时的回应 |
+| `NAP_TURN_PROMPT` | 小睡交流轮次与输出要求 |
+| `NAP_CALL_PARTNER_PROMPT` | 自主聊天开始时叫醒同伴 |
+| `NAP_CALLED_PROMPT` | 被同伴叫醒时的回应 |
+| `AUTONOMOUS_CONTINUATION_PROMPT` | 同一 Bot 连续发言时的衔接 |
+| `MEMORY_TOPIC_TITLE` | 长期记忆来源话题标题 |
+| `MEMORY_TOPIC_PROMPT` | 长期记忆来源的话题引导 |
+| `CONTINUATION_TOPIC_TITLE` | 近期对话延续来源话题标题 |
+| `CONTINUATION_TOPIC_PROMPT` | 近期对话延续来源的话题引导 |
+| `FREE_TOPIC_TITLE` | 自由交流来源话题标题 |
+| `FREE_TOPIC_PROMPT` | 自由交流来源的话题引导 |
+| `NAP_START_TOPIC_TITLE` | 小睡前话题标题 |
+| `NAP_WAKE_TOPIC_TITLE` | 小睡醒来话题标题 |
+| `REPLY_FIELD_DESCRIPTION` | 严格函数 reply 字段说明 |
+| `EMOTION_FIELD_DESCRIPTION` | 严格函数 emotion_score 字段说明 |
+| `PARTICIPATION_FIELD_DESCRIPTION` | 严格函数 should_reply 字段说明 |
+| `NEXT_SPEAKER_FIELD_DESCRIPTION` | 严格函数 next_speaker 字段说明 |
+| `CONTINUE_FIELD_DESCRIPTION` | 严格函数 continue_dialogue 字段说明 |
+| `REPLY_TOOL_DESCRIPTION` | 严格回复函数用途说明 |
+| `SUMMARY_TOOL_DESCRIPTION` | 摘要综合函数用途说明 |
 
-替换占位说明时使用 Python 字符串，长文本可使用三引号。程序会自动注入角色、上一轮情感值、历史 JSON、当前日期、长期记忆、话题、时间及上一条真实发言等动态数据。`<past_dialogue_json>`、`【近期剧情摘要】`、`【相关长期记忆】`、`【本轮选定话题】`、`【话题引导】`、`【当前时间】`、`你自己刚刚说：`、`另一只猫娘刚刚说：` 以及 `【用户命令】` 是数据边界或程序匹配标签，不是原版行为提示词，修改时须同步检查检索和请求逻辑。
+替换占位说明时使用 Python 字符串，可用三引号。严格工具的 description 也需要填写；函数名、字段名、类型、枚举和解析器不应随意修改。历史 JSON、角色名、分数、话题、时间、轮次、当前状态与上一句发言是动态数据。`<past_dialogue_json>`、`【相关事件与原子事实】`、`【本轮选定话题】`、`【话题引导】`、`【当前时间】`、`你自己刚刚说：`、`另一只猫娘刚刚说：` 与 `【用户命令】` 是数据边界或程序匹配标签，保留。
 
 ### 4.1 情感输出接口（不是预设提示词）
 
-正常回复的解析器接受正文及一个整数标签，数值范围 `-100` 至 `100`。例如接口响应形状：
+聊天接口强制调用 `submit_character_reply`，读取唯一的 `tool_calls` 函数 JSON 参数。普通回复示例：
 
-```text
-<正文>
-<emotion_score>0</emotion_score>
+```json
+{"reply":"示例台词","emotion_score":0}
 ```
 
-解析器从返回值提取标签，QQ 只收到正文。如果标签缺失或格式错误，程序单独请求补取分数，补取接口接受单独整数（也兼容完整数字标签）；仍失败则不更新该次分数。数值意义和变化规则需要自行写入提示词；Python 校验整数及范围，不改变合法情感值。缺失、重复、格式错误、越界等标签会进入相应处理。重大情感变化以正向差值 ≥25、负向差值 ≤-30，或向上跨越 +60、向下跨越 -80 为条件；仅为对应群聊/自主对话角色记录增加 `important: true`，不另存情感差值或历史分数。该标记在记忆提取证据中可提高重要性。
+可选参与时额外必填 `should_reply`（布尔值；false 时 reply 为空）。自主聊天额外必填 `continue_dialogue`（布尔值）、`next_speaker`（`self` 或 `partner`）。不允许额外字段、重复 JSON 键或越界分数。`emotion_score` 为 -100 至 100 的整数，QQ 只收到有效台词。无效结构或多人串场整条重试一次，失败不发送原始 JSON，不再额外调用模型补取情感。
+
+重大情感变化仍以正向差值 ≥25、负向差值 ≤-30、向上跨越 +60 或向下跨越 -80 为条件；群聊/自主记录标记 `important: true`，不保存差值。
 
 ### 4.2 说话者判断
 
@@ -291,39 +321,40 @@ Windows 如果没有激活虚拟环境，使用：
 - 不同 Bot：使用 `FOLLOWUP_GUIDANCE_PROMPT` 接话分支，并传入另一角色的身份与实际发言。
 - 首条：不追加上一条发言相关提示词。
 
-程序会检测常见多人对白标签，截断当前角色台词之后的串场内容；若整条回复从其他说话者标签开始，则尝试重新生成，连续失败时使用安全兜底。模型最终表现仍受自定义提示词及模型能力影响。
+程序检测常见多人对白标签，遇到串场或结构无效会完整重试一次；不再截取台词后复用已失去对应关系的分数。普通公屏仅提及一个完整角色名称但非明确呼唤时，可由模型决定是否参与。
 
 ### 4.3 长期记忆提取接口（不是预设提示词）
 
-`MEMORY_EXTRACTION_PROMPT` 与 `MEMORY_INJECTION_PROMPT` 都是用途占位符。提取模型收到 `previous_summary`、`related_memories`、`records` 的 JSON 对象；每条本批记录附有 `index`、可用时的 `local_date`，以及原始角色、正文、来源等信息。提取结果须符合 `modules/memory_bank/consolidation.py` 的解析及 `storage.py` 的事务校验。以下是接口字段与类型说明，不包含原提示词文案。
-
-最小合法的无操作返回结构：
+提取请求包含 `related_memories`、`records`（附 `index` 和 `local_date`）。`MEMORY_EXTRACTION_PROMPT`、`MEMORY_SEMANTICS_PROMPT`、`MEMORY_COMPRESSION_PROMPT`、`MEMORY_INJECTION_PROMPT` 及重试说明均需自行填写。解析与事务校验分别在 `extractor.py`、`storage.py`。无操作 JSON：
 
 ```json
-{"summary":"","memories":[]}
+{"events":[]}
 ```
 
 | 字段 | 类型及约束 |
 | --- | --- |
-| `summary` | 字符串；滚动摘要，程序以估算 500 Token 预算截取 |
-| `memories` | 数组；解析器最多接受 10 项操作 |
-| `action` | `add`、`update`、`delete`；兼容 `none`（跳过） |
-| `category` | `preference` / `habit` / `fact` / `promise` / `experience` / `relationship` / `event` / `unfinished` / `roleplay` |
-| `scope` | `reported` / `roleplay` / `dialogue` |
-| `content` | 非空字符串，最长 300 字，含事件日期 |
-| `keywords` | 字符串数组，最多保留 12 项，每项截为 40 字 |
-| `recall_queries` | 可选字符串数组，最多保留 4 条有效问句 |
-| `importance` | 1–5 整数；证据含 `important: true` 的角色记录时至少为 4 |
-| `event_status` | `pending` / `ongoing` / `completed` / `cancelled` / `unspecified` |
-| `source_indices` | 非空整数数组，须全部来自本批输入的 `index` |
-| `related_memory_id` | `update` / `delete` 必须指向本次提供的候选 ID；新增可为空 |
-| `relation` | `same_event` / `correction` / `conflict` / `related` |
-| `merge_ids` | 可选数组，最多 4 个候选 ID，不得包含主要更新目标 |
-| `evidence_type` | `direct_statement` / `roleplay_action` / `dialogue` / `speculation` |
-| `date_expression` | 可空；原证据中完整日期或受支持的相对日期，或 `current_event` |
-| `date_source_index` | 可空；日期来源索引，必须同时属于 `source_indices` |
+| `events` | 数组，最多 6 个事件，总计最多 24 个原子 |
+| `action` | 事件 `add` / `update` / `forget`；原子 `add` / `reinforce` / `supersede` |
+| `related_memory_id` | update/forget 指向候选事件 ID |
+| `category` | preference / habit / fact / promise / experience / relationship / event / unfinished / roleplay |
+| `scope` | reported / roleplay / dialogue |
+| `summary`、`participants`、`keywords` | 非空事件摘要、参与者数组、关键词数组（最多 12 项） |
+| `event_status` | pending / ongoing / completed / cancelled / unspecified |
+| `importance` | 1–5 整数；重大情感证据可提高事件权重 |
+| `source_indices` | 非空整数数组，来自本批原始记录 |
+| `evidence_type` | direct_statement / roleplay_action / dialogue / speculation |
+| `date_expression`、`date_source_index` | 可空；日期及所属证据索引 |
+| `review_required`、`recall_queries` | 审核布尔标记与回忆别名数组 |
+| `atoms` | 每个 add/update 事件 1–5 条原子事实；forget 可空 |
+| `target_atom_id` | 强化/替换的候选原子 ID |
+| `atom_type` | episodic / factual / relational / preference / planned / unknown |
+| `content`、`entities` | 原子事实非空文本、实体数组 |
+| `confidence` | 原子置信度 0–1 |
+| `evidence_relation` | observation / confirmation / correction / retelling |
 
-`delete` 仅需操作类型、目标 ID 和证据索引，仍受存储层真人明确删除请求等条件限制；错误候选、推测性状态或无证据的操作可能被拒绝、进入待审核或导致批次重试。完整约束以源码为准。自定义提示词须与这些接口匹配，否则不会得到可靠记忆结果。普通聊天的情感协议仍独立于记忆 JSON 协议。
+原子也需要 `importance`、`evidence_type`、`source_indices`、`review_required`、`recall_queries`。原子证据须属于父事件；强化和替换受真人证据、候选、主体/范围/类型等检查约束。forget 需要明确删除证据。
+
+摘要综合使用 `submit_memory_summary` 严格函数，要求 `summary`、`covered_atom_ids`、`omitted_atom_ids`、`information_complete`；结构校验要求完整覆盖、无遗漏，且快照未变化才提交。500 字是综合触发参考，不是截断上限。模型自检并不保证语义正确。
 
 ## 5. 群聊、私聊及命令
 
@@ -331,7 +362,7 @@ Windows 如果没有激活虚拟环境，使用：
 | --- | --- |
 | 群聊 @ 当前 Bot | 被动回复；明确 @ 可唤醒当前 Bot，图片仅在 `/i` 开启且模型支持时处理 |
 | 开头直接点名 | 仅目标 Bot 处理，主动发送，走公屏文字路径并忽略附件 |
-| 无 @、无点名 | 两个醒着的 Bot 都可回复，主动发送，只处理文字并忽略附件 |
+| 无 @、无点名 | 两个醒着的 Bot 可回复；仅提及一个角色时可选参与；公屏只处理文字并忽略附件 |
 | 睡眠中的普通群消息 | 忽略，不主动唤醒 |
 | C2C 私聊 | 处理本轮文字；图片需 `/i` 开启，不读取共享群聊历史 |
 | QQ 表情/贴纸 | 过滤明确标记的 QQ 表情/贴纸，不当作普通图片输入 |
@@ -346,14 +377,15 @@ Windows 如果没有激活虚拟环境，使用：
 | `/i off` | 明确关闭图片识别 |
 | `/i status` | 查询当前图片识别状态 |
 | `/r` | 群聊立即请求启动当前时间对应的随机对话；可能排队等待同步或当前轮次结束，固定夜间睡眠仍受保护 |
+| `/r <话题>` | 指定自主交流话题，最多 200 字 |
 
-命令大小写不敏感；除 `/i on`、`/i off`、`/i status` 外，其余指令不接受额外参数。所有已注册指令只由香子兰执行，巧克力不会重复执行，也不会将这些指令交给模型；未知 `/xxx` 仍进入模型聊天。新增命令在 `modules/commands.py` 使用 `@command_router.register` 注册异步处理函数。
+命令大小写不敏感；`/i` 支持 on/off/status，`/r` 可带自定义话题；其余指令不接受额外参数。所有已注册指令只由香子兰执行，巧克力不会重复执行，也不会将这些指令交给模型；未知 `/xxx` 仍进入模型聊天。新增命令在 `modules/commands.py` 使用 `@command_router.register` 注册异步处理函数。
 
 **安全注意：** `/admin`、`/i` 和 `/r` 均没有内置用户身份鉴权或群白名单；能够向 Bot 发送相应指令的用户可能切换共享模式或图片识别状态；在群聊中还可能启动自主聊天。公开群部署前，应自行增加授权检查、群隔离及限流；提示词不能代替代码级权限控制。指令虽然统一由香子兰执行并有事件去重，但这不等于权限控制。
 
 ## 6. 随机对话与作息配置
 
-`config/random_topics.json` 保留 10 类、100 个子话题的结构、唯一 ID、时段标签及启用状态；所有 `title` 和 `prompt_hint` 均为用途占位。可填写或新增条目，分类 ID 与 `topic_weights` 对应。
+`config/random_topics.json` 保留 12 类、120 个子话题的结构、唯一 ID、时段标签及启用状态；所有 `title` 和 `prompt_hint` 均为用途占位。可填写或新增条目，分类 ID 与 `topic_weights` 对应。
 
 | 字段 | 用途 |
 | --- | --- |
@@ -362,7 +394,7 @@ Windows 如果没有激活虚拟环境，使用：
 | `title` | 子话题标题，非空 |
 | `prompt_hint` | 自定义话题引导，非空 |
 | `time_tags` | 适配时段，`any` 表示通用 |
-| `requires_history` | 是否追加历史相关提示词 |
+| `requires_history` | 是否需要参考历史（提示词与数据标记） |
 | `enabled` | 是否参与候选 |
 
 `config/random_chat_config.json` 保存原版调度配置：
@@ -371,11 +403,12 @@ Windows 如果没有激活虚拟环境，使用：
 - `dedup`：按 `subtopic_id` 去重，最近 8 轮或 24 小时内使用过的话题不再选择；无候选时跳过。
 - `topic_weights`、`subtopic_weights`：分类及细分话题权重。
 - `time_adjustment`：按当地时段与匹配标签调整权重。
-- `dialogue`：`natural` 发言顺序，最多连续同一说话者 2 条；当前代码直接使用 `max_consecutive_same_speaker` 生成序列，设为 1 可严格交替，`turn_mode` 字段保留但未参与分支选择。
+- `dialogue`：最多连续同一说话者 3 条，模型通过 `next_speaker` 决定自然交接；程序检查双方参与及发言上限。
+- `topic_source_weights`：长期记忆 40、近期对话延续 35、随机池 15、自由交流 10；无可用来源时按剩余候选重抽。
 
-`requires_history` 只控制提示词附加，不会按历史是否存在过滤选题。自主聊天检索会提取当前话题标题与上一条真实发言，而非将调度文案直接作为查询。
+`requires_history` 控制历史相关提示词，记忆来源使用事件 ID 而非将整段调度指令作为查询。新增睡前、起床话题类别及生命周期触发。
 
-其他作息与运行参数位于 `modules/settings.py`：固定 24:00（次日 00:00）进入夜间睡眠，夜间休息 7–9 小时；白天清醒 45–120 分钟后可能随机小睡 15–45 分钟；真人最近 30 分钟仍有群聊活动时推迟到期的小睡。只有明确 @ 或直接点名才会唤醒睡眠中的 Bot；夜间被明确唤醒后先临时清醒 30 分钟，期间真人群消息会顺延清醒窗口，最后一条真人群消息后连续 30 分钟无人发言便重新进入夜间睡眠。自动自主聊天只允许在本地时间 08:00–24:00 启动，需主人至少 30 分钟没有群聊发言，且两个 Bot 均在线、已同步群发送目标并且不处于固定夜间睡眠；自动抽取使用每分钟 5% 的配置参数（按调度周期换算，各进程独立检查，并非整体实测概率），受冷却和话题去重限制。台词间隔 3–6 秒，轮次结束冷却 30–60 分钟。活跃任务优先于白天小睡，真人新消息可取消尚未发送的任务。手动 `/r` 绕过通常的空闲时间、随机概率及普通冷却，但仍受固定夜间睡眠、Bot 在线状态、群发送目标和话题可用性等条件限制。
+其他作息与运行参数位于 `modules/settings.py`：固定 24:00（次日 00:00）进入夜间睡眠，夜间休息 7–9 小时；白天清醒 45–120 分钟后可能随机小睡 15–45 分钟，每个 Bot 每日最多一次；真人最近 30 分钟仍有有效群聊活动时推迟。入睡前生成 1–3 句交流，发送确认后才入睡；自然醒来可生成一句，同伴也可在自主聊天中自然唤醒。只有明确 @ 或直接点名才会唤醒睡眠中的 Bot；夜间被明确唤醒后先临时清醒 30 分钟，期间真人群消息会顺延清醒窗口，最后一条真人群消息后连续 30 分钟无人发言便重新进入夜间睡眠。自动自主聊天只允许在本地时间 08:00–24:00 启动，需主人至少 30 分钟没有群聊发言，且两个 Bot 均在线、已同步群发送目标并且不处于固定夜间睡眠；自动抽取使用每分钟 5% 的配置参数（按调度周期换算，各进程独立检查，并非整体实测概率），受冷却和话题去重限制。台词间隔 3–6 秒，轮次结束冷却 30–60 分钟。活跃任务优先于白天小睡，真人有效新消息可取消尚未发送的任务；单纯表情/符号及明确发给其他群成员的消息不作为有效文字打断条件。手动 `/r` 绕过通常的空闲时间、随机概率及普通冷却，但仍受固定夜间睡眠、Bot 在线状态、群发送目标和话题可用性等条件限制。
 
 ## 7. 数据、隐私与部署边界
 
@@ -389,16 +422,17 @@ Windows 如果没有激活虚拟环境，使用：
 
 ### 7.1 长期记忆与历史可靠性
 
-- **原始历史：** JSON 追加保存，包含可用时的时间戳及 UTC 偏移。回复路径要求读取最新已提交历史；主文件缺失时可由恢复副本还原，回退、替换或损坏时保护性拒绝覆盖。双 Bot 按群 OpenID 与消息 ID 派生 `message_key`，最近 128 条记录中相同 key 且正文一致的真人消息只追加一次，两位 Bot 的回复仍分别保存；不同应用 ID 无法匹配时不保证去重。
-- **独立提取：** 启用并填写记忆 Key 后，父进程启动一个独立 SQLite 写入进程。每次启动以当时 JSON 长度为基准，仅将此后新增的记录加入内存 FIFO，每满 30 条（可配置）整理一批；失败保留当前批次并退避重试。正常停机、重启或进程异常退出时尚未提交的队列不会自动补提取，已有 SQLite 记忆仍可读取。旧维护参数不再重置持久化历史，不应视为清空数据库命令。
-- **关联与纠正：** 当前批次和旧摘要可用于寻找关联候选，候选包含 active/review 状态；更新、合并与删除受证据及候选 ID 验证约束。review 不直接作为普通有效记忆检索；存在待审核纠正的旧 active 记忆可带 `pending_correction` 标记。存在冲突或推测性操作时，摘要采用受约束的更新路径，避免直接复用不可信模型结论。这些规则是风险控制而非事实正确性的保证。
-- **混合检索：** 结合关键词、回忆问句、回忆意图、事件状态和必要时的近期上下文；最多返回 5 条，注入时优先保持单条完整记忆而非从正文中截断句子。已知模型超过预算时依次去除可选长期记忆、摘要及较早历史，当前消息保留；读取失败时回退短期历史。
-- **日期：** `evidence_date` 表示证据对话日期，`event_date` 表示事件日期；无可靠证据不自动补日期。明确时间查询过滤不匹配的事件，无法核实的日期标为 `unverified`，并不注入无可靠日期的滚动摘要。日期依据配置时区与原记录中的有效时间信息。
-- **数据文件：** SQLite 保存 `memories`、`memory_sources`、`memory_terms`、`memory_recall_queries`、`memory_recall_terms`、`memory_temporal`、`memory_conflicts`、`summaries`、`extraction_batches` 等表；启动时运行兼容迁移。删除长期记忆不等于删除原始聊天档案或外部 API 日志。停机后同时备份 JSON、恢复副本及 SQLite（确保 WAL 已安全处理），不单独覆盖其中一个文件。
+- **原始历史：** JSON 追加保存，包含时间戳、UTC 偏移与档案标识。保护恢复副本，拒绝档案回退或替换；双 Bot 共享历史去重保留分别发出的回复。
+- **独立提取：** SQLite 中的 `history_cursor` 保存已处理位置、档案标识及末条证据摘要哈希。启动后补处理历史中未提交的记录，包含不足 30 条的旧尾批；运行期积满 `MEMORY_EXTRACT_BATCH_SIZE` 再处理。批次数据和游标同一事务提交，失败不跳过。记忆模型请求不占用 SQLite 写锁。
+- **事件与原子：** 父事件保留摘要，原子记录独立事实、来源、实体、重要性、置信度、有效状态和时间。支持新增、证据强化、明确纠正替换、审核与遗忘；事件摘要不得直接复活已废弃事实。摘要综合失败保留已提交原子和安全摘要。
+- **生命周期：** 复用 LivingMemory 风格的类型化 TTL、时间衰减、证据强化与状态维护。区分 active、dormant、expired、forgotten 等状态；高价值/受保护记忆使用不同生命周期。召回不等于真人重新确认。
+- **混合检索：** SQLite FTS5/BM25 与 RRF 双路融合，中文字符及二元组、事件文档与原子索引；不需要 FAISS 或外置向量数据库。结合实际查询、时间、有效原子与状态筛选；最多 5 条事件，预算不足时先去可选召回和较早历史。
+- **日期：** 区分证据日期和事件日期，只有有证据时才确定事件日期。避免不同日期事件误合并。
+- **数据文件：** SQLite schema v6 包含 `memories`、`memory_atoms`、`memory_sources`、`memory_atom_sources`、`memory_temporal`、`memory_aliases`、`memory_relations`、`extraction_batches`、`metadata`、FTS5 索引等。新库可初始化，旧版长期记忆库不在运行时自动迁移；不要直接覆盖已有数据库。新建空库会从现有档案尚未处理的位置开始（初始为 0）。升级前同时停机备份历史 JSON、恢复副本及 SQLite（确保 WAL 安全处理）。删除记忆不等于删除原始档案或外部 API 日志。
 
 ### 7.2 缓存与模型兼容
 
-`CACHE_ENABLED=true` 将稳定的人格、情感规则与输出协议放在请求前缀，记录前缀哈希及服务商返回的真实 Token 统计；缓存缺失字段视为未知，不等同于未命中。不保证服务商一定命中缓存，也不缓存聊天答案。关闭后仍正常生成回复。已知的纯文本模型（代码中列出的 Qwen character 型号及 `deepseek-chat`）不会接收图片数据；其他模型仍需确认实际视觉能力。输入预算是保守估算，不是服务商精确 Tokenizer。
+`CACHE_ENABLED=true` 使用稳定前缀布局并记录真实 API Token / 缓存统计；不缓存聊天答案，不保证服务端命中。聊天使用 DeepSeek 严格函数输出，普通记忆提取使用非思考普通接口，摘要综合使用严格函数；模型能力以实际接口为准。代码不再支持 DashScope/Qwen 或自定义 OpenAI 兼容基址。图片只在 `image_supported()` 允许的模型上提交。输入预算为保守估计，不是精确 Tokenizer。
 
 ## 8. 故障排查
 
@@ -407,13 +441,13 @@ Windows 如果没有激活虚拟环境，使用：
 | `No module named 'botpy'` | 使用运行程序的同一 Python 安装 `qq-botpy` |
 | 启动提示缺少配置 | `.env` 位于 `main.py` 同目录；六个必填值非空，两个 App ID 不同 |
 | 模型 HTTP 401/403 | API Key、服务权限、基址 |
-| 模型 HTTP 400/404 | 模型名称、`/chat/completions` 路径、`thinking`、`max_tokens` 等参数兼容性 |
-| 回复不符合人格/情感分数不更新 | 自定义提示词是否已填写，标签和整数格式是否符合第 4 节 |
+| 模型 HTTP 400/404 | 模型名称、官方普通/严格接口权限及模型是否支持指定函数调用 |
+| 回复不符合人格/情感分数不更新 | 自定义提示词是否已填写，严格函数参数和整数格式是否符合第 4 节 |
 | 能 @ 回复但不能公屏回复 | QQ 全量群事件和主动消息权限是否开启 |
 | 图片不能识别 | 先用 `/i status` 检查开关，默认关闭，可用 `/i on` 开启；确认使用 @ 当前 Bot 或 C2C 私聊路径（普通无 @ 公屏及直接点名消息忽略附件），并检查图片格式、大小及模型视觉输入支持 |
 | `/r` 不启动 | 两 Bot 均在线、各自群 OpenID、固定夜间休息、话题启用状态及去重冷却 |
 | 共享记忆异常 | 检查路径写权限、锁、JSON 及 `.recovery.bak` 一致性；停机并备份，不直接覆盖异常文件 |
-| 长期记忆不更新 | 检查 `MEMORY_ENABLED`、记忆 Key、服务商、提取提示词与输出协议；需本次启动后新增记录满一批，查看整理失败/重试日志 |
+| 长期记忆不更新 | 检查 `MEMORY_ENABLED`、记忆 Key、提示词、JSON 协议、SQLite v6 及档案游标；运行时满一批，重启补旧尾批，查看失败/重试日志 |
 | 回忆不准确或缺少事件 | 检查证据日期、事件日期、active/review 状态、检索/注入日志；不要把摘要当成完整历史 |
 | 缓存统计缺失 | 检查 `CACHE_ENABLED` 和实际服务商 usage 字段；未知不等于零 |
 
@@ -423,7 +457,9 @@ Windows 如果没有激活虚拟环境，使用：
 
 ### License
 
-RealLife-QQbot 源代码采用 [MIT License](LICENSE)，允许使用、修改、分发和商业使用，保留版权声明与许可文本即可。第三方 SDK、服务条款、角色名称及相关知识产权不因本项目的 MIT 许可而获得授权。完整许可条款及版权声明见仓库根目录的 `LICENSE` 文件。
+RealLife-QQbot 2.0 采用 [GNU Affero General Public License v3.0（AGPL-3.0）](LICENSE)，不再将整套 2.0 发行版标为 MIT。修改、再分发或提供远程网络交互服务时，须遵守相应许可义务，包括 AGPL 第 13 条对修改版本的对应源码获取要求。此前以 MIT 许可发布的项目部分保留原版权及许可声明，见 [LICENSES/RealLife-QQbot-previous-MIT.txt](LICENSES/RealLife-QQbot-previous-MIT.txt)。这不改变过去版本已经授予的许可。
+
+**上游致谢及复用声明：** 本项目复用并针对 QQbot 适配了 [LivingMemory（astrbot_plugin_livingmemory）](https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory) 的原子类型、TTL/时间衰减、生命周期维护及 BM25/RRF 检索设计和相关实现，主要涉及 `modules/memory_bank/atoms.py`、`lifecycle.py`、`retrieval.py`。感谢 lxfight 与 LivingMemory 贡献者。其原始许可为 [AGPL-3.0](https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory/blob/master/LICENSE)。本项目并非上游官方发行版；具体复用提交未随原源码提供，参见 [NOTICE.md](NOTICE.md)。第三方 SDK、服务条款、角色名称与知识产权不因本许可而获得额外授权。
 
 ### Contributing
 

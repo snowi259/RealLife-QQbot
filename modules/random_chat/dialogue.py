@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
+from modules import prompts as p
 import asyncio
 import json
 from modules import runtime
-from modules.prompts import (AUTONOMOUS_MANUAL_TASK_PROMPT, AUTONOMOUS_AUTO_TASK_PROMPT, AUTONOMOUS_TASK_PROMPT,
-    AUTONOMOUS_LIFE_PROMPT, AUTONOMOUS_HISTORY_PROMPT, AUTONOMOUS_CONTINUATION_PROMPT,
-    BANTER_FALLBACK_TOPIC_TITLE, BANTER_FALLBACK_TOPIC_PROMPT)
 from modules import memory as shared_memory
 import time
 from modules.deepseek import call_deepseek
 from modules.emotion import is_important_emotion
+from modules.life.state import life_status_prompt, NAP_START, NAP_WAKE, NAP_CATEGORIES
 from modules.logger import logger
 from modules.qq.text import REPLY_CHUNK_INTERVAL, split_reply_text
 from modules.qq.coordination import reply_slot, finish_inflight
@@ -52,15 +51,25 @@ class BanterDialogueMixin:
             history = await asyncio.to_thread(shared_memory.context_memory.get_history, "global", require_fresh=True)
             previous_line = task.get("last_line") or ""
             other_name = "巧克力" if runtime.BOT_NAME == "香子兰" else "香子兰"
-            topic_title = task.get("topic_title") or BANTER_FALLBACK_TOPIC_TITLE
-            topic_prompt = task.get("topic_prompt") or BANTER_FALLBACK_TOPIC_PROMPT
+            topic_title = task.get("topic_title") or p.BANTER_FALLBACK_TOPIC_TITLE
+            topic_prompt = task.get("topic_prompt") or p.BANTER_FALLBACK_TOPIC_PROMPT
             time_context = task.get("time_context") if isinstance(task.get("time_context"), dict) else {}
             time_text = time_context.get("formatted", "")
-            user_text = (
-                (AUTONOMOUS_MANUAL_TASK_PROMPT if task.get("manual_trigger") else AUTONOMOUS_AUTO_TASK_PROMPT)
-                + "\n【本轮选定话题】{}\n【话题引导】{}\n【当前时间】{}\n".format(topic_title, topic_prompt, time_text or "时间信息暂不可用")
-                + AUTONOMOUS_TASK_PROMPT
-            )
+            category = task.get("topic_category_id")
+            if category == NAP_START:
+                task_intro = p.NAP_START_TASK_PROMPT + "\n准备小睡的角色：" + task["speaker_sequence"][0]
+            elif category == NAP_WAKE:
+                task_intro = p.NAP_WAKE_TASK_PROMPT
+            elif task.get("manual_trigger"):
+                task_intro = p.AUTONOMOUS_MANUAL_TASK_PROMPT
+            elif category == "life_bedtime":
+                task_intro = p.BEDTIME_TASK_PROMPT
+            elif category == "life_wakeup":
+                task_intro = p.MORNING_TASK_PROMPT
+            else:
+                task_intro = p.AUTONOMOUS_AUTO_TASK_PROMPT
+            user_text = (task_intro + "\n" + p.AUTONOMOUS_TASK_PROMPT + "\n"
+                + "【本轮选定话题】{}\n【话题引导】{}\n【当前时间】{}\n".format(topic_title, topic_prompt, time_text or "时间信息暂不可用"))
             paired = None
             sequence = task.get("speaker_sequence", [])
             last_sent_index = task.get("last_sent_index", -1)
@@ -84,16 +93,60 @@ class BanterDialogueMixin:
                 previous_score = 0
                 previous_score_valid = False
             history_required = task.get("topic_requires_history") is True
-            life_prompt = AUTONOMOUS_LIFE_PROMPT + ("\n" + AUTONOMOUS_HISTORY_PROMPT if history_required else "")
+            memory_event_id = None
+            if category == "source_memory":
+                # Structured ID stored in the existing subtopic_id. Do not
+                # store/reinject stale event text into the runtime state.
+                key = task.get("topic_subtopic_id", "")
+                if key.startswith("memory:"):
+                    try:
+                        memory_event_id = int(key.split(":", 1)[1])
+                    except ValueError:
+                        pass
+            if category in ("source_memory", "source_continuation", "source_free"):
+                autonomous_query = previous_line  # Avoid retrieving from generic meta titles.
+            else:
+                autonomous_query = topic_title + (" " + previous_line if previous_line else "")
+            spoken = set(sequence[:turn_index])
+            may_end = turn_index >= 1 and len(spoken | {runtime.BOT_NAME}) >= 2
+            life_prompt = p.AUTONOMOUS_LIFE_PROMPT + ("\n" + p.AUTONOMOUS_HISTORY_PROMPT if history_required else "")
+            life_prompt += "\n" + p.AUTONOMOUS_END_PROMPT + "\n" + json.dumps({"turn_index": turn_index + 1, "turns_remaining": task.get("turns_remaining", 1), "may_end": may_end}, ensure_ascii=False)
+            consecutive = 1
+            for prior_speaker in reversed(sequence[:turn_index]):
+                if prior_speaker != runtime.BOT_NAME:
+                    break
+                consecutive += 1
+            life_prompt += "\n" + p.AUTONOMOUS_HANDOFF_PROMPT + "\n连续发言次数：" + str(consecutive)
+            snapshot = await asyncio.to_thread(shared_memory.context_memory.get_life_snapshot)
+            life_prompt += "\n" + life_status_prompt(snapshot)
+            if category in NAP_CATEGORIES:
+                # Replace conflicting generic turn guidance (one-person tasks may end after one line).
+                life_prompt = life_status_prompt(snapshot) + "\n" + p.NAP_LIFE_PROMPT
+                if category == NAP_WAKE:
+                    life_prompt += "\n" + p.NAP_WAKE_PROMPT
+                elif runtime.BOT_NAME == sequence[0]:
+                    life_prompt += "\n" + (p.NAP_PREPARE_PROMPT if turn_index == 0 else p.NAP_CLOSE_PROMPT)
+                else:
+                    life_prompt += "\n" + p.NAP_PARTNER_PROMPT
+                life_prompt += "\n" + p.NAP_TURN_PROMPT + "\n" + json.dumps({"total_turns": len(sequence), "turn_index": turn_index + 1})
+            elif task.get("nap_woken_bot") and turn_index < 2:
+                sleeper = task["nap_woken_bot"]
+                if turn_index == 0:
+                    life_prompt += "\n" + p.NAP_CALL_PARTNER_PROMPT + "\n同伴：" + sleeper
+                elif runtime.BOT_NAME == sleeper:
+                    life_prompt += "\n" + p.NAP_CALLED_PROMPT + "\n同伴：" + other_name
             if same_speaker:
-                life_prompt += ("\n\n" + AUTONOMOUS_CONTINUATION_PROMPT + "\n"
-                    + json.dumps({"说话者": runtime.BOT_NAME, "台词": previous_line}, ensure_ascii=False))
-            answer, next_score = await finish_inflight(asyncio.to_thread(
+                life_prompt += "\n" + p.AUTONOMOUS_CONTINUATION_PROMPT + "\n" + json.dumps({"说话者": runtime.BOT_NAME, "台词": previous_line}, ensure_ascii=False)
+            answer, next_score, continue_dialogue, next_speaker = await finish_inflight(asyncio.to_thread(
                 call_deepseek, user_text, "autonomous_banter/{}".format(banter_id),
                 request_history, True, None, False, paired, previous_score, life_prompt,
-                "当前自主聊天任务",
+                "当前自主聊天任务", autonomous=True,
+                memory_event_id=memory_event_id, autonomous_query=autonomous_query,
             ))
             answer = (answer or "").strip()
+            if category in NAP_CATEGORIES:
+                # 小睡通知每轮只发一条简短消息；保留原 QQ 最大长度保护。
+                answer = " ".join(line.strip() for line in answer.splitlines() if line.strip())
             if not answer:
                 raise RuntimeError("DeepSeek 没有生成自主闲聊台词")
 
@@ -159,6 +212,7 @@ class BanterDialogueMixin:
                 completed = await asyncio.to_thread(
                     shared_memory.context_memory.complete_banter_turn, runtime.BOT_NAME, banter_id, answer, time.time(), turn_index,
                     important=previous_score_valid and is_important_emotion(previous_score, next_score),
+                    continue_dialogue=continue_dialogue, next_speaker=next_speaker,
                 )
                 if completed:
                     logger.info(

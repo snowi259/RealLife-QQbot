@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
+from modules import prompts as p
 from pathlib import Path
 import json
 import re
 import requests
 from modules import runtime, settings
-from modules.api.client import make_payload, provider_for, image_supported
+from modules.api.client import (make_payload, image_supported, BASE_URL, STRICT_BASE_URL,
+                                REPLY_TOOL, reply_tool, parse_structured_reply, parse_strict_arguments, StructuredReplyError)
 from modules.cache.statistics import log_usage
 from modules.cache.prefix import log_prefix
 from modules.context.builder import memory_sections, inject_memory, log_injection
@@ -13,13 +15,9 @@ from modules.memory_bank.temporal import record_date
 from datetime import datetime
 from modules import memory as shared_memory
 import time
-from modules.emotion import _extract_emotion_details, _parse_score_only
 from modules.logger import _log_text, logger
-from modules.prompts import (ADMIN_MODE_PROMPT, EMOTION_AXIS_RULES, _build_followup_guidance, _emotion_axis_context,
-    GROUP_HISTORY_CONTEXT_PROMPT, GROUP_CHAT_CONTEXT_PROMPT, AUTONOMOUS_CHAT_CONTEXT_PROMPT,
-    SINGLE_SPEAKER_RETRY_PROMPT, EMOTION_OUTPUT_PROTOCOL_PROMPT, EMOTION_OUTPUT_REMINDER_PROMPT,
-    EMOTION_RECOVERY_SYSTEM_PROMPT, EMOTION_RECOVERY_OUTPUT_PROMPT, IMAGE_ONLY_USER_MESSAGE)
-from modules.settings import API_URL, API_BASE_URL, ENABLE_THINKING, MAX_COMPLETION_TOKENS, MODEL, REQUEST_TIMEOUT_SECONDS, TEMPERATURE
+from modules.prompts import ADMIN_MODE_PROMPT, EMOTION_AXIS_RULES, _build_followup_guidance, _emotion_axis_context
+from modules.settings import MAX_COMPLETION_TOKENS, MODEL, REQUEST_TIMEOUT_SECONDS, TEMPERATURE
 
 # ============================================================
 # 6. DeepSeek API 调用（同步请求，由 asyncio.to_thread 执行）
@@ -46,7 +44,7 @@ def _single_speaker_prefix(text):
 
 def _format_admin_user_command(text):
     """仅为发给 DeepSeek 的本轮用户输入添加命令前缀，避免重复添加。"""
-    text = text or IMAGE_ONLY_USER_MESSAGE
+    text = text or p.IMAGE_ONLY_USER_MESSAGE
     if text.lstrip().startswith("【用户命令】"):
         return text
     return "【用户命令】 " + text
@@ -88,15 +86,15 @@ def _build_shared_group_input(history, current_text, admin_mode=False, current_l
 
     if not records:
         if current_label and current_label != "主人此刻对你说":
-            return str(current_label) + "：\n" + (current_text or IMAGE_ONLY_USER_MESSAGE)
-        return current_text or IMAGE_ONLY_USER_MESSAGE
+            return str(current_label) + "：\n" + (current_text or p.IMAGE_ONLY_USER_MESSAGE)
+        return current_text or p.IMAGE_ONLY_USER_MESSAGE
 
     return (
-        GROUP_HISTORY_CONTEXT_PROMPT + "\n<past_dialogue_json>\n"
+        p.GROUP_HISTORY_CONTEXT_PROMPT + "\n<past_dialogue_json>\n"
         + json.dumps(records, ensure_ascii=False, separators=(",", ":"))
         + "\n</past_dialogue_json>\n\n"
         + str(current_label or "主人此刻对你说") + "：\n"
-        + (current_text or IMAGE_ONLY_USER_MESSAGE)
+        + (current_text or p.IMAGE_ONLY_USER_MESSAGE)
     )
 
 
@@ -151,19 +149,28 @@ def _find_first_reply_for_same_turn(history, current_text, self_bot_name, storag
 
 def _deepseek_text(messages, request_context, user_text,
                    max_tokens=MAX_COMPLETION_TOKENS, temperature=TEMPERATURE,
-                   *, api_key=None, model=None, base_url=None, provider=None, actor=None, thinking=None):
+                   *, api_key=None, model=None, actor=None, thinking=False, structured=None, strict_tool=None, participation=False):
     """Same HTTP/response path; memory has explicit independent credentials."""
     model = model if model is not None else MODEL
-    base_url = base_url if base_url is not None else API_BASE_URL
-    endpoint = base_url if base_url.endswith('/chat/completions') else base_url.rstrip('/') + '/chat/completions'
+    if structured is not None and strict_tool is not None:
+        raise ValueError("不得同时指定聊天与自定义严格输出")
+    use_strict = structured is not None or strict_tool is not None
+    base_url = STRICT_BASE_URL if use_strict else BASE_URL
+    endpoint = base_url + '/chat/completions'
     actor = actor or runtime.BOT_NAME
     if actor == '记忆库' and not api_key:
         raise RuntimeError('缺少独立记忆 API Token')
     key = runtime.BOT_DEEPSEEK_API_KEY if api_key is None else api_key
-    provider = provider or provider_for(model,base_url,settings.API_PROVIDER)
-    thinking = ENABLE_THINKING if thinking is None else thinking
+    if use_strict:
+        thinking = False
     headers = {'Authorization': 'Bearer {}'.format(key), 'Content-Type': 'application/json'}
-    payload = make_payload(model,messages,temperature,max_tokens,thinking,provider)
+    payload = make_payload(model, messages, temperature, max_tokens, thinking)
+    if structured is not None:
+        payload["tools"] = [reply_tool(autonomous=structured, participation=participation)]
+        payload["tool_choice"] = {"type": "function", "function": {"name": REPLY_TOOL}}
+    elif strict_tool is not None:
+        payload["tools"] = [strict_tool]
+        payload["tool_choice"] = {"type": "function", "function": {"name": strict_tool["function"]["name"]}}
     budget = input_budget(model,max_tokens)
     # For text-only calls guard known model limits. Image base64 is not a text token count.
     if budget and not any(isinstance(m.get('content'),list) for m in messages) and size_messages(messages)>budget:
@@ -174,7 +181,7 @@ def _deepseek_text(messages, request_context, user_text,
         "DeepSeek API 请求开始 | context=%s | model=%s | endpoint=%s | timeout=%ss | thinking=%s | input_chars=%s | request_messages=%s",
         request_context,
         model,
-        endpoint.replace(base_url, ""),
+        "/beta/chat/completions" if use_strict else "/chat/completions",
         REQUEST_TIMEOUT_SECONDS,
         thinking,
         len(user_text),
@@ -249,6 +256,17 @@ def _deepseek_text(messages, request_context, user_text,
         log_usage(data.get("usage"),model,actor,request_context)
 
     choices = data.get("choices")
+    if strict_tool is not None:
+        choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else None
+        return parse_strict_arguments(choice, strict_tool["function"]["name"])
+    if structured is not None:
+        choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else None
+        result = parse_structured_reply(choice, autonomous=structured, participation=participation)
+        logger.info("DeepSeek 严格输出校验通过 | context=%s | bot=%s | chars=%s | emotion=%s | continue=%s | participate=%s | next_speaker=%s",
+                    request_context, actor, len(result["reply"]), result["emotion_score"],
+                    result.get("continue_dialogue"), result.get("should_reply"), result.get("next_speaker"))
+        return result
+
     answer = ""
     finish_reason = None
     if isinstance(choices, list) and choices:
@@ -290,91 +308,6 @@ def _deepseek_text(messages, request_context, user_text,
     return answer
 
 
-def _emotion_character_evidence():
-    """Custom personas have no stock line prefixes; retain their evidence."""
-    return runtime.SYSTEM_PROMPT
-
-
-def _recover_emotion_score(previous_score, chat_messages, reply, request_context, user_text,
-                           *, history=None, group_mode=False, summary="", recalls="",
-                           paired_first_reply=None, life_prompt="", input_label="主人此刻对你说",
-                           admin_prompt=""):
-    """Judge the actual retained reply, using compact evidence rather than another chat prompt."""
-    prompt = (EMOTION_RECOVERY_SYSTEM_PROMPT + "\n角色：" + runtime.BOT_NAME + "\n"
-              + _emotion_character_evidence() + "\n\n" + EMOTION_AXIS_RULES
-              + "\n" + EMOTION_RECOVERY_OUTPUT_PROMPT)
-    if settings.CACHE_ENABLED:
-        log_prefix(prompt, runtime.BOT_NAME, request_context + "/emotion_score")
-    # History already passed the original input budget. Do not re-read SQLite or group history.
-    recent = list(history or []) if group_mode else []
-    if recent and recent[-1].get("role") == "user" and recent[-1].get("content") == user_text:
-        recent.pop()
-    recent = recent[-4:]
-    if not group_mode:
-        recent = [m for m in chat_messages[1:-1] if isinstance(m.get("content"), str)][-4:]
-    current = _format_admin_user_command(user_text) if admin_prompt else user_text
-    # Keep the original identities and literal evidence, without reusing the long
-    # chat-task wrapper or encoding an entire JSON history as a second JSON string.
-    records = []
-    for item in recent:
-        role, text = item.get("role"), item.get("content")
-        if role not in ("user", "assistant") or not isinstance(text, str) or not text.strip():
-            continue
-        if role == "assistant" and group_mode:
-            text, _ = _single_speaker_prefix(text)
-            if not text:
-                continue
-        speaker = (item.get("bot_name") or "未知角色") if role == "assistant" and group_mode else (item.get("username") or "主人") if role == "user" else runtime.BOT_NAME
-        records.append([role, speaker, text])
-    evidence_data = {"上一轮情感数值": previous_score, "当前互动类型": input_label,
-                     "当前消息": current, "最近对话": records, "本轮实际生成的角色台词": reply}
-    if life_prompt:
-        evidence_data["当前生活状态"] = life_prompt
-    if paired_first_reply:
-        evidence_data["另一位刚才的台词"] = paired_first_reply
-    if admin_prompt:
-        evidence_data["管理模式"] = True
-    if summary:
-        evidence_data["近期剧情摘要"] = summary
-    if recalls:
-        try:
-            evidence_data["相关长期记忆"] = json.loads(recalls)
-        except ValueError:
-            evidence_data["相关长期记忆"] = recalls
-    images = []
-    for item in chat_messages[1:]:
-        if isinstance(item.get("content"), list):
-            images.extend(part for part in item["content"] if isinstance(part, dict) and part.get("type") == "image_url")
-
-    def build_evidence():
-        content = json.dumps(evidence_data, ensure_ascii=False, separators=(",", ":"))
-        return [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
-
-    evidence = build_evidence()
-    budget = input_budget(MODEL, 256)
-    # Optional material can be omitted under a model's hard budget, never truncate the current turn.
-    if budget:
-        for key in ("相关长期记忆", "近期剧情摘要"):
-            if size_messages(evidence) > budget and key in evidence_data:
-                evidence_data.pop(key)
-                evidence = build_evidence()
-        while records and size_messages(evidence) > budget:
-            records.pop(0)
-            evidence = build_evidence()
-    if images:
-        evidence[-1]["content"] = [{"type": "text", "text": evidence[-1]["content"]}] + images
-    try:
-        raw = _deepseek_text(evidence, request_context + "/emotion_score", user_text,
-                             max_tokens=256, temperature=0.3, thinking=False)
-        score = _parse_score_only(raw)
-        if score is not None:
-            return score
-        logger.warning("DeepSeek 补取情感数值格式无效 | context=%s | raw=%s", request_context, _log_text(raw[:100]))
-    except RuntimeError as exc:
-        logger.warning("DeepSeek 补取情感数值失败 | context=%s | error=%s", request_context, str(exc)[:200])
-    return None
-
-
 def _get_admin_mode_prompt():
     """每一轮重新读取共享开关；关闭时返回空字符串。"""
     try:
@@ -395,21 +328,35 @@ def call_deepseek(
     emotion_score=0,
     life_prompt="",
     input_label="主人此刻对你说",
+    *,
+    autonomous=False,
+    memory_event_id=None,
+    autonomous_query=None,
+    participation=False,
 ):
-    """普通文本回复 + 隐藏分数标记；每轮优先只调用一次 DeepSeek。"""
+    """普通返回二元组；可选参与返回三元组；自主返回四元组。"""
     prompt = runtime.SYSTEM_PROMPT
-    fixed_output = "\n" + EMOTION_OUTPUT_PROTOCOL_PROMPT
+    fixed_output = "\n" + p.EMOTION_OUTPUT_PROTOCOL_PROMPT
+    if participation:
+        fixed_output += "\n" + p.PARTICIPATION_OUTPUT_PROMPT
+    if autonomous:
+        fixed_output += "\n" + p.AUTONOMOUS_OUTPUT_PROMPT
     if settings.CACHE_ENABLED:
         prompt += "\n\n" + EMOTION_AXIS_RULES + fixed_output
         log_prefix(prompt, runtime.BOT_NAME, request_context)
     if group_mode:
-        prompt += "\n\n" + (AUTONOMOUS_CHAT_CONTEXT_PROMPT if input_label == "当前自主聊天任务" else GROUP_CHAT_CONTEXT_PROMPT) + "\n角色：" + runtime.BOT_NAME
+        if input_label == "当前自主聊天任务":
+            prompt += "\n\n" + p.AUTONOMOUS_CHAT_CONTEXT_PROMPT + "\n角色：" + runtime.BOT_NAME
+        else:
+            prompt += "\n\n" + p.GROUP_CHAT_CONTEXT_PROMPT + "\n角色：" + runtime.BOT_NAME
     if group_mode and paired_first_reply:
         prompt += _build_followup_guidance(paired_first_reply)
+    if participation:
+        prompt += "\n" + p.PARTICIPATION_PROMPT
     if life_prompt:
         prompt += "\n\n" + str(life_prompt).strip()
     if _single_voice_retry:
-        prompt += "\n" + SINGLE_SPEAKER_RETRY_PROMPT
+        prompt += "\n" + p.SINGLE_SPEAKER_RETRY_PROMPT
 
     if settings.CACHE_ENABLED:
         prompt += "\n你的上一轮情感数值是：{:+d}。".format(emotion_score)
@@ -421,12 +368,17 @@ def call_deepseek(
         prompt += admin_prompt
         logger.info("本轮已启用无条件执行模式 | bot=%s | context=%s", runtime.BOT_NAME, request_context)
     messages = [{"role": "system", "content": prompt}]
-    reminder = "\n\n" + EMOTION_OUTPUT_REMINDER_PROMPT
+    reminder = "\n\n" + p.EMOTION_OUTPUT_REMINDER_PROMPT
+    if autonomous:
+        reminder += "\n" + p.AUTONOMOUS_OUTPUT_REMINDER_PROMPT
+    if participation:
+        reminder += "\n" + p.PARTICIPATION_OUTPUT_REMINDER_PROMPT
     history, summary, recalls = [], "", ""
     if group_mode:
         history = list(conversation_history or [])
         memory_trace = {}
-        summary, recalls = memory_sections(user_text, history, memory_trace, autonomous=input_label == "当前自主聊天任务")
+        summary, recalls = memory_sections(user_text, history, memory_trace, autonomous=autonomous,
+                                           event_id=memory_event_id, autonomous_query=autonomous_query)
         date_context = "【当前本地日期】" + datetime.now(settings.LIFE_TIMEZONE).date().isoformat() + "\n" if settings.MEMORY_ENABLED else ""
         def build_user():
             return {"role":"user", "content":date_context + inject_memory(_build_shared_group_input(history,user_text,admin_mode=bool(admin_prompt),current_label=input_label), summary, recalls) + reminder}
@@ -473,56 +425,35 @@ def call_deepseek(
     # 视觉请求只修改当前 user 消息：历史 JSON 只含文本，不含 Base64。
     if image_data_urls and image_supported(MODEL):
         if not messages or messages[-1]["role"] != "user":
-            messages.append({"role": "user", "content": user_text or IMAGE_ONLY_USER_MESSAGE})
+            messages.append({"role": "user", "content": user_text or p.IMAGE_ONLY_USER_MESSAGE})
         current_text = messages[-1]["content"]
-        mixed_content = [{"type": "text", "text": current_text or IMAGE_ONLY_USER_MESSAGE}]
+        mixed_content = [{"type": "text", "text": current_text or p.IMAGE_ONLY_USER_MESSAGE}]
         for data_url in image_data_urls:
             mixed_content.append({"type": "image_url", "image_url": {"url": data_url}})
         messages[-1]["content"] = mixed_content
 
-    answer = _deepseek_text(messages, request_context, user_text)
-    reply, next_score, label_reason = _extract_emotion_details(answer)
-    logger.info("情感标签解析 | context=%s | bot=%s | status=%s", request_context, runtime.BOT_NAME, label_reason)
-    if not reply:
-        # 数字单独返回不能当作聊天台词；重新生成一次正常台词。
+    # A failed/truncated strict result may be regenerated once, before any QQ
+    # send. There is no separate emotion-only request and no raw-text fallback.
+    try:
+        result = _deepseek_text(messages, request_context, user_text,
+                                structured=autonomous, participation=participation)
+        reply = result["reply"]
+        if group_mode and _single_speaker_prefix(reply)[1]:
+            # Do not keep a truncated prefix with an emotion/decision computed
+            # for discarded text. Retry the complete structured output instead.
+            raise StructuredReplyError("回复包含多人对白标签")
+    except StructuredReplyError as exc:
+        logger.warning("严格回复无效 | context=%s | reason=%s", request_context, exc)
         if not _single_voice_retry:
-            return call_deepseek(user_text, request_context + "/reply_retry", conversation_history,
-                                 group_mode, image_data_urls, True, paired_first_reply, emotion_score, life_prompt, input_label)
-        raise RuntimeError("DeepSeek 没有生成可发送的角色台词")
-
-    if group_mode:
-        single_voice, leaked = _single_speaker_prefix(reply)
-        if leaked:
-            logger.warning(
-                "检测到模型输出多人对白标签，已阻止原文发送 | context=%s | bot=%s | clean_prefix_chars=%s",
-                request_context, runtime.BOT_NAME, len(single_voice),
+            return call_deepseek(
+                user_text, request_context + "/reply_retry", conversation_history,
+                group_mode, image_data_urls, True, paired_first_reply, emotion_score,
+                life_prompt, input_label, autonomous=autonomous,
+                memory_event_id=memory_event_id, autonomous_query=autonomous_query, participation=participation,
             )
-            if single_voice:
-                # 保留当前角色已经生成的有效台词，丢弃之后由模型臆造的他人发言。
-                reply = single_voice
-            elif not _single_voice_retry:
-                # 只有整条答复从伪造说话者标题开始时才额外重试一次。
-                return call_deepseek(
-                    user_text, request_context, conversation_history,
-                    group_mode, image_data_urls, _single_voice_retry=True,
-                    paired_first_reply=paired_first_reply, emotion_score=emotion_score,
-                    life_prompt=life_prompt, input_label=input_label,
-                )
-            else:
-                # 若原回复无法使用，不根据被丢弃的台词保存本轮分数。
-                logger.error("角色回复连续两次出现多人对话标签，使用安全的单角色兜底 | context=%s", request_context)
-                return "（轻轻歪头）主人，可以再说一遍吗喵~", None
-            # 被截去的多人台词可能影响原判定，仅按实际保留的台词重新询问模型。
-            next_score = None
-            label_reason = "multispeaker_discard"
-            logger.info("情感标签废弃 | context=%s | bot=%s | status=%s", request_context, runtime.BOT_NAME, label_reason)
-    if next_score is None:
-        logger.warning("DeepSeek 未提供有效情感标签，单独补取数字 | context=%s | bot=%s | reason=%s", request_context, runtime.BOT_NAME, label_reason)
-        next_score = _recover_emotion_score(
-            emotion_score, messages, reply, request_context, user_text,
-            history=history, group_mode=group_mode, summary=summary, recalls=recalls,
-            paired_first_reply=paired_first_reply, life_prompt=life_prompt,
-            input_label=input_label, admin_prompt=admin_prompt,
-        )
-    return reply, next_score
-
+        raise
+    if autonomous:
+        return reply, result["emotion_score"], result["continue_dialogue"], result["next_speaker"]
+    if participation:
+        return reply, result["emotion_score"], result["should_reply"]
+    return reply, result["emotion_score"]

@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 from modules.logger import logger
 from modules import settings, runtime
-from modules.qq import compat
-import botpy
 import multiprocessing as mp
-from modules.prompts import CHOCOLA_SYSTEM_PROMPT, VANILLA_SYSTEM_PROMPT
-from modules.qq.client import MyClient
 from modules.settings import CHOCOLA_APP_ID, CHOCOLA_APP_SECRET, CHOCOLA_DEEPSEEK_API_KEY, CONTEXT_HISTORY_LIMIT, CONTEXT_MEMORY_FILE, ENABLE_THINKING, MODEL, VANILLA_APP_ID, VANILLA_APP_SECRET, VANILLA_DEEPSEEK_API_KEY
 
 def _run_bot(role: str, shared_reply_gate, memory_wakeup=None, shared_reply_failure=None):
     """子进程入口：每个 QQ 应用和 DeepSeek Token 独立，共用回复协调锁。"""
+    # Only the connected child processes need the QQ SDK and chat stack.
+    import botpy
+    from modules.qq import compat
+    from modules.prompts import CHOCOLA_SYSTEM_PROMPT, VANILLA_SYSTEM_PROMPT
+    from modules.qq.client import MyClient
     if role == "vanilla":
         runtime.BOT_NAME = "香子兰"
         runtime.SYSTEM_PROMPT = VANILLA_SYSTEM_PROMPT
@@ -69,9 +70,11 @@ def main():
     if VANILLA_APP_ID == CHOCOLA_APP_ID:
         raise SystemExit("香子兰和巧克力不能使用相同的 QQ APP_ID，请填写两套独立凭据。")
 
-    from modules.api.client import provider_for
+    from modules.api.client import validate_model
     try:
-        provider_for(settings.MODEL,settings.API_BASE_URL,settings.API_PROVIDER)
+        validate_model(settings.MODEL)
+        if settings.MEMORY_ENABLED and settings.MEMORY_API_KEY:
+            validate_model(settings.MEMORY_MODEL)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     from modules.memory import context_memory
@@ -86,16 +89,25 @@ def main():
         return 1
     memory_ready = False
     if settings.MEMORY_ENABLED:
+        payload = None
         try:
-            from modules.memory_bank.storage import initialize
-            initialize()
+            from modules.memory_bank import storage
+            storage.initialize()
+            payload = storage.read_archive(settings.CONTEXT_MEMORY_FILE)
+            with storage.connection() as db:
+                storage.verify_history_cursor(storage.read_history_cursor(db), payload,
+                                              storage.archive_records(payload))
             memory_ready = bool(settings.MEMORY_API_KEY)
             if not settings.MEMORY_API_KEY:
                 logger.warning('缺少 MEMORY_API_KEY；记忆整理暂停，聊天继续')
             elif settings.MEMORY_API_KEY in (VANILLA_DEEPSEEK_API_KEY,CHOCOLA_DEEPSEEK_API_KEY):
                 logger.warning('MEMORY_API_KEY 与聊天 Token 相同；如需独立计费请配置独立 Key')
         except Exception as exc:
-            logger.warning('记忆库初始化失败，正常聊天继续 | error_type=%s',type(exc).__name__)
+            logger.warning('记忆库初始化失败，正常聊天继续 | error=%s', str(exc))
+        finally:
+            # Do not retain the separately parsed startup archive in the
+            # supervisor frame for the entire life of the service.
+            payload = None
 
     logger.info(
         "双 QQ Bot 启动 | vanilla=香子兰 | chocola=巧克力 | model=%s | thinking=%s | "

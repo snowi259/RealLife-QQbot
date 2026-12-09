@@ -62,20 +62,16 @@ VANILLA_DEEPSEEK_API_KEY = os.getenv("VANILLA_DEEPSEEK_API_KEY", "").strip()
 CHOCOLA_DEEPSEEK_API_KEY = os.getenv("CHOCOLA_DEEPSEEK_API_KEY", "").strip()
 
 
-MODEL = os.getenv("MODEL", "deepseek-chat").strip()
-API_PROVIDER = os.getenv("API_PROVIDER", "auto").strip().lower()
-_default_base = "https://dashscope.aliyuncs.com/compatible-mode/v1" if MODEL.startswith("qwen-") else "https://api.deepseek.com"
-API_BASE_URL = (os.getenv("API_BASE_URL") or os.getenv("DEEPSEEK_BASE_URL") or _default_base).strip().rstrip("/")
-API_URL = API_BASE_URL if API_BASE_URL.endswith("/chat/completions") else API_BASE_URL + "/chat/completions"
-ENABLE_THINKING = os.getenv("ENABLE_THINKING", "false").strip().lower() in {"1", "true", "yes", "on"}
+# 官网 Chat Completions：角色对话强制严格输出，记忆整理继续使用普通接口。
+MODEL = os.getenv("MODEL", "deepseek-chat").strip() or "deepseek-chat"
+ENABLE_THINKING = False  # 强制指定 function 的严格输出要求非思考模式
 CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 MEMORY_ENABLED = os.getenv("MEMORY_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 MEMORY_API_KEY = os.getenv("MEMORY_API_KEY", "").strip()
-MEMORY_MODEL = os.getenv("MEMORY_MODEL", "same").strip()
+MEMORY_MODEL = os.getenv("MEMORY_MODEL", "deepseek-flash").strip()
 if MEMORY_MODEL in ("", "same"):
     MEMORY_MODEL = MODEL
-MEMORY_API_BASE_URL = (os.getenv("MEMORY_API_BASE_URL") or API_BASE_URL).strip().rstrip("/")
-MEMORY_API_PROVIDER = os.getenv("MEMORY_API_PROVIDER", "auto").strip().lower()
+
 
 
 # ============================================================
